@@ -48,9 +48,7 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
 }) => {
   // Filter states
   const [selectedOppFilter, setSelectedOppFilter] = useState<string>(initialOppId || 'all');
-  // The roster opens on the artists you have actually commissioned; everyone
-  // else stays one tap away in the Under Review / Shortlisted / All tabs.
-  const [statusFilter, setStatusFilter] = useState<string>('selected');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [experienceFilter, setExperienceFilter] = useState<string>('all');
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [hasReelFilter, setHasReelFilter] = useState<boolean>(false);

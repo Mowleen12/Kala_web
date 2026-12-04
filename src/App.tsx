@@ -197,6 +197,7 @@ export default function App() {
   // Navigation State
   const [currentArtistTab, setCurrentArtistTab] = useState<NavTab>('home');
   const [currentOrgTab, setCurrentOrgTab] = useState<OrganiserNavTab>('overview');
+  const [selectedApplicantOpportunityId, setSelectedApplicantOpportunityId] = useState<string | undefined>();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [openFiltersInitially, setOpenFiltersInitially] = useState<boolean>(false);
@@ -1366,7 +1367,10 @@ export default function App() {
                     <div className="xl:col-span-8 bg-transparent">
                       <OrganiserHeroSection
                         onPostOpportunity={() => setIsPostModalOpen(true)}
-                        onReviewApplicants={() => setCurrentOrgTab('applicants')}
+                        onReviewApplicants={() => {
+                          setSelectedApplicantOpportunityId(undefined);
+                          setCurrentOrgTab('applicants');
+                        }}
                         activeCalls={organiserStats.activeListings}
                         totalApplicants={organiserStats.totalApplicants}
                         underReview={organiserStats.underReview}
@@ -1391,6 +1395,7 @@ export default function App() {
                       <OrganiserFeaturedCalls
                         opportunities={myOpportunities}
                         onReviewOpportunityApplicants={(opp) => {
+                          setSelectedApplicantOpportunityId(opp.id);
                           setCurrentOrgTab('applicants');
                         }}
                         onViewOpportunityDetails={(opp) => {
@@ -1416,7 +1421,10 @@ export default function App() {
                         stats={organiserStats}
                         profile={organiserProfile}
                         onPostOpportunity={() => setIsPostModalOpen(true)}
-                        onReviewApplicants={() => setCurrentOrgTab('applicants')}
+                        onReviewApplicants={() => {
+                          setSelectedApplicantOpportunityId(undefined);
+                          setCurrentOrgTab('applicants');
+                        }}
                         onScoutTalent={() => setCurrentOrgTab('scout')}
                         onViewListings={() => setCurrentOrgTab('listings')}
                         onViewProfile={() => setCurrentOrgTab('org_profile')}
@@ -1434,6 +1442,7 @@ export default function App() {
                   isOpenFiltersInitially={openOrgFiltersInitially}
                   onPostOpportunity={() => setIsPostModalOpen(true)}
                   onReviewOpportunityApplicants={(opp) => {
+                    setSelectedApplicantOpportunityId(opp.id);
                     setCurrentOrgTab('applicants');
                   }}
                   onViewOpportunityDetails={(opp) => {
@@ -1470,6 +1479,7 @@ export default function App() {
                   applicants={myApplicants}
                   threads={threads}
                   opportunities={myOpportunities}
+                  selectedOpportunityId={selectedApplicantOpportunityId}
                   onOpenThread={openOrganiserThread}
                   onUpdateApplicantStatus={handleUpdateApplicantStatus}
                 />
@@ -1478,7 +1488,10 @@ export default function App() {
               {currentOrgTab === 'scout' && (
                 <OrganiserTalentScoutView
                   applicants={myApplicants}
-                  onReviewApplicants={() => setCurrentOrgTab('applicants')}
+                  onReviewApplicants={() => {
+                    setSelectedApplicantOpportunityId(undefined);
+                    setCurrentOrgTab('applicants');
+                  }}
                 />
               )}
 
