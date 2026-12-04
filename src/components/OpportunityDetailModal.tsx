@@ -1,14 +1,17 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { X, MapPin, Calendar, Building, CheckCircle2, ArrowRight } from 'lucide-react';
-import { Opportunity } from '../types';
+import { Application, Opportunity } from '../types';
 import { HostTypeTag, CollegeOnlyTag } from './HostTypeTag';
 import { callTypeLabel } from '../lib/offer';
+import { WithdrawApplicationControl } from './WithdrawApplicationControl';
 
 interface OpportunityDetailModalProps {
   opportunity: Opportunity | null;
   isOpen: boolean;
   isApplied: boolean;
+  withdrawableApplication: Pick<Application, 'id' | 'status'> | null;
+  onWithdrawApplication: (applicationId: string) => Promise<{ error: string | null }>;
   onClose: () => void;
   onApply: (opp: Opportunity) => void;
   onViewOrganizerProfile?: (opp: Opportunity) => void;
@@ -18,6 +21,8 @@ export const OpportunityDetailModal: React.FC<OpportunityDetailModalProps> = ({
   opportunity,
   isOpen,
   isApplied,
+  withdrawableApplication,
+  onWithdrawApplication,
   onClose,
   onApply,
   onViewOrganizerProfile,
@@ -152,13 +157,13 @@ export const OpportunityDetailModal: React.FC<OpportunityDetailModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 sm:p-6 bg-[#FAF8F5] border-t border-[#EDE7DE] flex items-center justify-between">
+        <div className="p-4 sm:p-6 bg-[#FAF8F5] border-t border-[#EDE7DE] flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-xs text-zinc-500 block">Total Compensation</span>
             <span className="text-base font-extrabold text-[#E45826]">{opportunity.compensation}</span>
           </div>
 
-          <div className="flex gap-2.5">
+          <div className="flex flex-wrap justify-end gap-2.5">
             <button
               onClick={onClose}
               className="px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-200/60 rounded-full transition-colors cursor-pointer"
@@ -166,9 +171,19 @@ export const OpportunityDetailModal: React.FC<OpportunityDetailModalProps> = ({
               Back
             </button>
             {isApplied ? (
-              <span className="px-6 py-2.5 rounded-full bg-zinc-100 border border-zinc-200 text-zinc-500 text-xs font-semibold flex items-center gap-2">
-                Applied
-              </span>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <span className="px-6 py-2.5 rounded-full bg-zinc-100 border border-zinc-200 text-zinc-500 text-xs font-semibold flex items-center gap-2">
+                  Applied
+                </span>
+                {withdrawableApplication && (
+                  <WithdrawApplicationControl
+                    applicationId={withdrawableApplication.id}
+                    status={withdrawableApplication.status}
+                    onWithdraw={onWithdrawApplication}
+                    compact
+                  />
+                )}
+              </div>
             ) : (
               <button
                 onClick={() => {

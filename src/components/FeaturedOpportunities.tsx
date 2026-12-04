@@ -4,12 +4,15 @@ import { ArrowRight, MapPin, Calendar } from 'lucide-react';
 import { KalaStar } from './KalaLogo';
 import { HostTypeTag, CollegeOnlyTag, YourCollegeTag } from './HostTypeTag';
 import { CallTypeBadge } from './CallTypeBadge';
-import { Opportunity } from '../types';
+import { Application, Opportunity } from '../types';
 import { isSameCollege } from '../lib/colleges';
+import { WithdrawApplicationControl } from './WithdrawApplicationControl';
 
 interface FeaturedOpportunitiesProps {
   opportunities: Opportunity[];
   appliedIds: Set<string>;
+  withdrawableApplicationsByOpportunity: Map<string, Pick<Application, 'id' | 'status'>>;
+  onWithdrawApplication: (applicationId: string) => Promise<{ error: string | null }>;
   onApply: (opp: Opportunity) => void;
   onViewDetails: (opp: Opportunity) => void;
   onViewAll: () => void;
@@ -22,6 +25,8 @@ interface FeaturedOpportunitiesProps {
 export const FeaturedOpportunities: React.FC<FeaturedOpportunitiesProps> = ({
   opportunities,
   appliedIds,
+  withdrawableApplicationsByOpportunity,
+  onWithdrawApplication,
   onApply,
   onViewDetails,
   onViewAll,
@@ -50,7 +55,7 @@ export const FeaturedOpportunities: React.FC<FeaturedOpportunitiesProps> = ({
       {/* Section Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <KalaStar size={18} className="text-[#E45826]" />
             <h2 className="text-xl sm:text-2xl font-bold text-zinc-900 tracking-tight">
               {title ?? 'Featured Opportunities'}
@@ -81,7 +86,10 @@ export const FeaturedOpportunities: React.FC<FeaturedOpportunitiesProps> = ({
         </div>
       ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-        {opportunities.slice(0, 3).map((opp) => (
+        {opportunities.slice(0, 3).map((opp) => {
+          const application = withdrawableApplicationsByOpportunity.get(opp.id);
+          const isApplied = appliedIds.has(opp.id);
+          return (
           <motion.div
             key={opp.id}
             id={`opp-card-${opp.id}`}
@@ -180,21 +188,35 @@ export const FeaturedOpportunities: React.FC<FeaturedOpportunitiesProps> = ({
                 </span>
               </div>
 
-              <button
-                id={`apply-btn-${opp.id}`}
-                onClick={() => onApply(opp)}
-                disabled={appliedIds.has(opp.id)}
-                className={`shrink-0 whitespace-nowrap px-4 py-1.5 rounded-full text-xs font-semibold shadow-2xs transition-all ${
-                  appliedIds.has(opp.id)
-                    ? 'bg-zinc-100 text-zinc-500 border border-zinc-200 cursor-default'
-                    : 'bg-[#E45826] hover:bg-[#D44716] active:scale-95 text-white cursor-pointer'
-                }`}
-              >
-                {appliedIds.has(opp.id) ? 'Applied' : 'Apply Now'}
-              </button>
+              <div className="flex items-center gap-2">
+                {isApplied ? (
+                  <>
+                    <span className="shrink-0 whitespace-nowrap px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-500 border border-zinc-200">
+                      Applied
+                    </span>
+                    {application && (
+                      <WithdrawApplicationControl
+                        applicationId={application.id}
+                        status={application.status}
+                        onWithdraw={onWithdrawApplication}
+                        compact
+                      />
+                    )}
+                  </>
+                ) : (
+                  <button
+                    id={`apply-btn-${opp.id}`}
+                    onClick={() => onApply(opp)}
+                    className="shrink-0 whitespace-nowrap px-4 py-1.5 rounded-full text-xs font-semibold shadow-2xs transition-all bg-[#E45826] hover:bg-[#D44716] active:scale-95 text-white cursor-pointer"
+                  >
+                    Apply Now
+                  </button>
+                )}
+              </div>
             </div>
           </motion.div>
-        ))}
+          );
+        })}
       </div>
       )}
     </section>

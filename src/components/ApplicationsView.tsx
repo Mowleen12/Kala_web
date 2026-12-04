@@ -9,8 +9,8 @@ import { getOptimizedCloudinaryUrl, uploadToCloudinary } from '../lib/cloudinary
 import { isDirectMediaUrl, isDeviceLocalUrl, mediaKind, linkHost, safeHttpUrl } from '../lib/media';
 import { IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, formatMB } from '../lib/limits';
 import { ApplicationMediaUpdate } from '../lib/listings';
-import { canWithdrawApplication } from '../lib/applicationStatus';
 import { StudentTag } from './HostTypeTag';
+import { WithdrawApplicationControl } from './WithdrawApplicationControl';
 
 interface ApplicationsViewProps {
   applications: Application[];
@@ -34,31 +34,6 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   onWithdrawApplication,
   onExplore,
 }) => {
-  const [confirmingWithdrawalId, setConfirmingWithdrawalId] = useState<string | null>(null);
-  const [withdrawingId, setWithdrawingId] = useState<string | null>(null);
-  const [withdrawalError, setWithdrawalError] = useState<{ id: string; message: string } | null>(null);
-
-  const confirmWithdrawal = async (applicationId: string) => {
-    if (!onWithdrawApplication || withdrawingId) return;
-    setWithdrawingId(applicationId);
-    setWithdrawalError(null);
-    try {
-      const { error } = await onWithdrawApplication(applicationId);
-      if (error) {
-        setWithdrawalError({ id: applicationId, message: error });
-        return;
-      }
-      setConfirmingWithdrawalId(null);
-    } catch (error) {
-      setWithdrawalError({
-        id: applicationId,
-        message: error instanceof Error ? error.message : 'Could not withdraw the application. Please try again.',
-      });
-    } finally {
-      setWithdrawingId(null);
-    }
-  };
-
   const getStatusBadge = (status: Application['status']) => {
     switch (status) {
       case 'interview':
@@ -266,49 +241,13 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                 );
               })()}
               <div>{getStatusBadge(app.status)}</div>
-              {onWithdrawApplication && canWithdrawApplication(app.status) && (
-                confirmingWithdrawalId === app.id ? (
-                  <div className="max-w-56 text-right">
-                    <p className="text-[11px] text-zinc-600">
-                      This removes the application from active review. You can apply again if the call remains open.
-                    </p>
-                    {withdrawalError?.id === app.id && (
-                      <p role="alert" className="mt-1 text-[11px] text-red-600">{withdrawalError.message}</p>
-                    )}
-                    <div className="mt-2 flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        disabled={withdrawingId === app.id}
-                        onClick={() => void confirmWithdrawal(app.id)}
-                        className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer disabled:cursor-wait"
-                      >
-                        {withdrawingId === app.id ? 'Withdrawing…' : 'Confirm'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={withdrawingId === app.id}
-                        onClick={() => {
-                          setConfirmingWithdrawalId(null);
-                          setWithdrawalError(null);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 disabled:opacity-60 text-zinc-700 text-[11px] font-semibold cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmingWithdrawalId(app.id);
-                      setWithdrawalError(null);
-                    }}
-                    className="px-3 py-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-600 text-[11px] font-semibold cursor-pointer"
-                  >
-                    Withdraw
-                  </button>
-                )
+              {onWithdrawApplication && (
+                <WithdrawApplicationControl
+                  applicationId={app.id}
+                  status={app.status}
+                  onWithdraw={onWithdrawApplication}
+                  compact
+                />
               )}
               <span className="hidden sm:inline text-[11px] text-zinc-400">
                 ID: {app.id.toUpperCase()}

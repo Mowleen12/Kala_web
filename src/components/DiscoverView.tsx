@@ -16,12 +16,15 @@ import {
 import { KalaStar } from './KalaLogo';
 import { HostTypeTag, CollegeOnlyTag, YourCollegeTag } from './HostTypeTag';
 import { CallTypeBadge } from './CallTypeBadge';
-import { Opportunity } from '../types';
+import { Application, Opportunity } from '../types';
 import { isSameCollege } from '../lib/colleges';
+import { WithdrawApplicationControl } from './WithdrawApplicationControl';
 
 interface DiscoverViewProps {
   opportunities: Opportunity[];
   appliedIds: Set<string>;
+  withdrawableApplicationsByOpportunity: Map<string, Pick<Application, 'id' | 'status'>>;
+  onWithdrawApplication: (applicationId: string) => Promise<{ error: string | null }>;
   initialCategory?: string;
   initialSearch?: string;
   isOpenFiltersInitially?: boolean;
@@ -34,6 +37,8 @@ interface DiscoverViewProps {
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   opportunities,
   appliedIds,
+  withdrawableApplicationsByOpportunity,
+  onWithdrawApplication,
   initialCategory,
   initialSearch = '',
   isOpenFiltersInitially = false,
@@ -472,7 +477,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredOpportunities.map((opp) => (
+          {filteredOpportunities.map((opp) => {
+            const application = withdrawableApplicationsByOpportunity.get(opp.id);
+            const isApplied = appliedIds.has(opp.id);
+            return (
             <motion.div
               key={opp.id}
               initial={{ opacity: 0, y: 16 }}
@@ -546,24 +554,38 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </div>
               </div>
 
-              <div className="px-5 pb-5 pt-2 flex items-center justify-between border-t border-zinc-100 mt-auto">
+              <div className="px-5 pb-5 pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 mt-auto">
                 <span className="text-sm font-bold text-[#E45826]">
                   {opp.compensation}
                 </span>
-                <button
-                  onClick={() => onApply(opp)}
-                  disabled={appliedIds.has(opp.id)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-semibold shadow-2xs transition-all ${
-                    appliedIds.has(opp.id)
-                      ? 'bg-zinc-100 text-zinc-500 border border-zinc-200 cursor-default'
-                      : 'bg-[#E45826] hover:bg-[#D44716] active:scale-95 text-white cursor-pointer'
-                  }`}
-                >
-                  {appliedIds.has(opp.id) ? 'Applied' : 'Apply Now'}
-                </button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {isApplied ? (
+                    <>
+                      <span className="px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-500 border border-zinc-200">
+                        Applied
+                      </span>
+                      {application && (
+                        <WithdrawApplicationControl
+                          applicationId={application.id}
+                          status={application.status}
+                          onWithdraw={onWithdrawApplication}
+                          compact
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => onApply(opp)}
+                      className="px-4 py-1.5 rounded-full text-xs font-semibold shadow-2xs transition-all bg-[#E45826] hover:bg-[#D44716] active:scale-95 text-white cursor-pointer"
+                    >
+                      Apply Now
+                    </button>
+                  )}
+                </div>
               </div>
             </motion.div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

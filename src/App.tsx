@@ -69,7 +69,7 @@ import {
   schemaMissing,
 } from './lib/listings';
 import { isOpportunityOpen } from './lib/opportunityStatus';
-import { isActiveApplication } from './lib/applicationStatus';
+import { canWithdrawApplication, isActiveApplication } from './lib/applicationStatus';
 import { isSameCollege } from './lib/colleges';
 import { computeProfileCompletion, initialProfileCompletion, loadProfileSkills, loadProfileText, isDeviceLocalAvatarUrl, persistAvatarToAccount, upgradeLocalAvatarToHosted, fetchAccountAvatar } from './lib/profile';
 import { ThreadModal } from './components/ThreadModal';
@@ -517,6 +517,14 @@ export default function App() {
   );
   const appliedOppIds = useMemo(
     () => new Set(myApplications.filter((a) => isActiveApplication(a.status)).map((a) => a.opportunityId)),
+    [myApplications]
+  );
+  const withdrawableApplicationsByOpportunity = useMemo(
+    () => new Map(
+      myApplications
+        .filter((application) => canWithdrawApplication(application.status))
+        .map((application) => [application.opportunityId, application])
+    ),
     [myApplications]
   );
 
@@ -1304,6 +1312,8 @@ export default function App() {
                       <FeaturedOpportunities
                         opportunities={artistOpportunities}
                         appliedIds={appliedOppIds}
+                        withdrawableApplicationsByOpportunity={withdrawableApplicationsByOpportunity}
+                        onWithdrawApplication={handleWithdrawApplication}
                         onApply={handleApplyClick}
                         onViewDetails={handleViewDetails}
                         onViewOrganizerProfile={handleOpenOrganizerProfile}
@@ -1317,6 +1327,8 @@ export default function App() {
                           subtitle="Campus festivals, club showcases and society productions."
                           opportunities={societyCalls}
                           appliedIds={appliedOppIds}
+                          withdrawableApplicationsByOpportunity={withdrawableApplicationsByOpportunity}
+                          onWithdrawApplication={handleWithdrawApplication}
                           onApply={handleApplyClick}
                           onViewDetails={handleViewDetails}
                           onViewOrganizerProfile={handleOpenOrganizerProfile}
@@ -1331,6 +1343,8 @@ export default function App() {
                           subtitle="Open opportunities posted by your college."
                           opportunities={collegeCalls}
                           appliedIds={appliedOppIds}
+                          withdrawableApplicationsByOpportunity={withdrawableApplicationsByOpportunity}
+                          onWithdrawApplication={handleWithdrawApplication}
                           onApply={handleApplyClick}
                           onViewDetails={handleViewDetails}
                           onViewOrganizerProfile={handleOpenOrganizerProfile}
@@ -1367,6 +1381,8 @@ export default function App() {
                 <DiscoverView
                   opportunities={artistOpportunities}
                   appliedIds={appliedOppIds}
+                  withdrawableApplicationsByOpportunity={withdrawableApplicationsByOpportunity}
+                  onWithdrawApplication={handleWithdrawApplication}
                   initialCategory={selectedCategory}
                   initialSearch={searchQuery}
                   isOpenFiltersInitially={openFiltersInitially}
@@ -1647,6 +1663,12 @@ export default function App() {
         opportunity={selectedOpportunity}
         isOpen={isDetailOpen}
         isApplied={selectedOpportunity ? appliedOppIds.has(selectedOpportunity.id) : false}
+        withdrawableApplication={
+          selectedOpportunity
+            ? withdrawableApplicationsByOpportunity.get(selectedOpportunity.id) ?? null
+            : null
+        }
+        onWithdrawApplication={handleWithdrawApplication}
         onClose={() => setIsDetailOpen(false)}
         onApply={handleApplyClick}
         onViewOrganizerProfile={handleOpenOrganizerProfile}
