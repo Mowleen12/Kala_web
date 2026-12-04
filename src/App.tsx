@@ -61,6 +61,7 @@ import {
   createOpportunity,
   updateApplicationStatus,
   updateApplicationMedia,
+  withdrawApplication,
   subscribeApplications,
   subscribeOpportunities,
   fetchPlatformStats,
@@ -68,6 +69,7 @@ import {
   schemaMissing,
 } from './lib/listings';
 import { isOpportunityOpen } from './lib/opportunityStatus';
+import { isActiveApplication } from './lib/applicationStatus';
 import { isSameCollege } from './lib/colleges';
 import { computeProfileCompletion, initialProfileCompletion, loadProfileSkills, loadProfileText, isDeviceLocalAvatarUrl, persistAvatarToAccount, upgradeLocalAvatarToHosted, fetchAccountAvatar } from './lib/profile';
 import { ThreadModal } from './components/ThreadModal';
@@ -87,6 +89,7 @@ import {
   OrganiserProfile,
   OrganiserStats,
   ApplicantReview,
+  OrganiserReviewStatus,
   AuthUser,
   PlatformStats,
   Thread
@@ -513,7 +516,7 @@ export default function App() {
     [applications, currentUser]
   );
   const appliedOppIds = useMemo(
-    () => new Set(myApplications.map((a) => a.opportunityId)),
+    () => new Set(myApplications.filter((a) => isActiveApplication(a.status)).map((a) => a.opportunityId)),
     [myApplications]
   );
 
@@ -561,10 +564,14 @@ export default function App() {
     () => applications.filter((a) => myOppIds.has(a.opportunityId)),
     [applications, myOppIds]
   );
+  const activeApplicants = useMemo(
+    () => myApplicants.filter((application) => isActiveApplication(application.status)),
+    [myApplicants]
+  );
 
   const userStats: UserStats = useMemo(
     () => ({
-      applications: myApplications.length,
+      applications: myApplications.filter((application) => isActiveApplication(application.status)).length,
       interviews: myApplications.filter((a) => a.status === 'interview').length,
       selected: myApplications.filter((a) => a.status === 'selected').length,
       rejected: myApplications.filter((a) => a.status === 'rejected').length,
@@ -576,12 +583,12 @@ export default function App() {
   const organiserStats: OrganiserStats = useMemo(
     () => ({
       activeListings: myOpportunities.filter((o) => o.status === 'active').length,
-      totalApplicants: myApplicants.length,
-      underReview: myApplicants.filter((a) => a.status === 'under_review').length,
-      interviewScheduled: myApplicants.filter((a) => a.status === 'interview').length,
-      selectedArtists: myApplicants.filter((a) => a.status === 'selected').length,
+      totalApplicants: activeApplicants.length,
+      underReview: activeApplicants.filter((a) => a.status === 'under_review').length,
+      interviewScheduled: activeApplicants.filter((a) => a.status === 'interview').length,
+      selectedArtists: activeApplicants.filter((a) => a.status === 'selected').length,
     }),
-    [myOpportunities, myApplicants]
+    [myOpportunities, activeApplicants]
   );
 
   const orgCategoryCounts = useMemo(() => {
@@ -592,9 +599,9 @@ export default function App() {
 
   const orgCategoryApplicantCounts = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const a of myApplicants) counts[a.category] = (counts[a.category] || 0) + 1;
+    for (const a of activeApplicants) counts[a.category] = (counts[a.category] || 0) + 1;
     return counts;
-  }, [myApplicants]);
+  }, [activeApplicants]);
 
   // Profile row (RLS needs it for role checks) + the caller's thread list, which
   // is what both unread pills read. Keyed on the user id so it covers every login
@@ -884,6 +891,23 @@ export default function App() {
     return { error: null };
   };
 
+  const handleWithdrawApplication = async (
+    applicationId: string
+  ): Promise<{ error: string | null }> => {
+    const { error } = await withdrawApplication(applicationId);
+    if (error) return { error };
+
+    setApplications((prev) =>
+      prev.map((application) =>
+        application.id === applicationId
+          ? { ...application, status: 'withdrawn' }
+          : application
+      )
+    );
+    showToast('Application withdrawn. You can apply again if the opportunity is still open.');
+    return { error: null };
+  };
+
   const handleSelectCategory = (catName: string) => {
     setSelectedCategory(catName);
     setCurrentArtistTab('discover');
@@ -990,7 +1014,7 @@ export default function App() {
 
   const handleUpdateApplicantStatus = async (
     reviewId: string,
-    newStatus: ApplicantReview['status']
+    newStatus: OrganiserReviewStatus
   ) => {
     const review = applications.find((r) => r.id === reviewId);
     const changed = review && review.status !== newStatus;
@@ -1023,7 +1047,7 @@ export default function App() {
       return;
     }
 
-    const statusLabels: Record<ApplicantReview['status'], string> = {
+    const statusLabels: Record<OrganiserReviewStatus, string> = {
       under_review: 'moved back to Under Review',
       interview: 'shortlisted',
       shortlisted: 'shortlisted',
@@ -1360,6 +1384,7 @@ export default function App() {
                   threads={threads}
                   onOpenThread={openArtistThread}
                   onRepairMedia={handleRepairApplicationMedia}
+                  onWithdrawApplication={handleWithdrawApplication}
                   onExplore={() => setCurrentArtistTab('discover')}
                 />
               )}
@@ -1494,7 +1519,7 @@ export default function App() {
               {currentOrgTab === 'evaluations' && (
                 <OrganiserEvaluationsView
                   opportunities={myOpportunities}
-                  applications={myApplicants}
+                  applications={activeApplicants}
                   onOpenJudgeQr={(opp) => {
                     setJudgeQrOpportunity(opp);
                     setIsJudgeQrModalOpen(true);
@@ -1519,7 +1544,7 @@ export default function App() {
 
               {currentOrgTab === 'scout' && (
                 <OrganiserTalentScoutView
-                  applicants={myApplicants}
+                  applicants={activeApplicants}
                   onReviewApplicants={() => {
                     setSelectedApplicantOpportunityId(undefined);
                     setCurrentOrgTab('applicants');

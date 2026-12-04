@@ -6,7 +6,8 @@ export type NavTab = 'home' | 'discover' | 'applications' | 'profile';
 export type OrganiserNavTab = 'overview' | 'listings' | 'applicants' | 'evaluations' | 'scout' | 'org_profile';
 
 export type OpportunityStatus = 'active' | 'closed';
-export type ApplicationStatus = 'under_review' | 'shortlisted' | 'selected' | 'rejected' | 'interview';
+export type ApplicationStatus = 'under_review' | 'shortlisted' | 'selected' | 'rejected' | 'interview' | 'withdrawn';
+export type OrganiserReviewStatus = Exclude<ApplicationStatus, 'withdrawn'>;
 
 /**
  * Event and competition types. Clearly specifies what the artist is registering for.

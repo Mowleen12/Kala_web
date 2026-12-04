@@ -470,12 +470,10 @@ create table if not exists public.applications (
   media_attachments jsonb not null default '{"photographs":[],"videos":[],"scripts":[]}'::jsonb,
   -- Set by the reviewing organiser only (column grant, see 5.5).
   status            text not null default 'under_review'
-                    check (status in ('under_review', 'interview', 'selected', 'rejected')),
+                    check (status in ('under_review', 'interview', 'shortlisted', 'selected', 'rejected', 'withdrawn')),
   rating            int check (rating is null or rating between 1 and 5),
   created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now(),
-  -- Business rule: an artist may apply at most once per opportunity.
-  unique (opportunity_id, applicant_id)
+  updated_at        timestamptz not null default now()
 );
 
 create index if not exists applications_opportunity_idx on public.applications (opportunity_id);
@@ -487,6 +485,18 @@ alter table public.applications add column if not exists applicant_college text;
 alter table public.applications
   add column if not exists media_attachments jsonb not null
   default '{"photographs":[],"videos":[],"scripts":[]}'::jsonb;
+alter table public.applications drop constraint if exists applications_status_check;
+alter table public.applications
+  add constraint applications_status_check
+  check (status in ('under_review', 'interview', 'shortlisted', 'selected', 'rejected', 'withdrawn'));
+
+-- A withdrawn application remains in history, but the artist may apply again
+-- while the opportunity is open. Only one non-withdrawn row may exist per call.
+alter table public.applications
+  drop constraint if exists applications_opportunity_id_applicant_id_key;
+create unique index if not exists applications_active_opportunity_applicant_idx
+  on public.applications (opportunity_id, applicant_id)
+  where status <> 'withdrawn';
 
 -- ---------------------------------------------------------------------------
 -- 5.3 Triggers: applicant_count stays correct no matter who writes
@@ -497,22 +507,49 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  old_is_active boolean;
+  new_is_active boolean;
 begin
   if tg_op = 'INSERT' then
-    update public.opportunities
-       set applicant_count = applicant_count + 1
-     where id = new.opportunity_id;
+    if new.status <> 'withdrawn' then
+      update public.opportunities
+         set applicant_count = applicant_count + 1
+       where id = new.opportunity_id;
+    end if;
+    return new;
   elsif tg_op = 'DELETE' then
+    if old.status <> 'withdrawn' then
+      update public.opportunities
+         set applicant_count = greatest(applicant_count - 1, 0)
+       where id = old.opportunity_id;
+    end if;
+    return old;
+  end if;
+
+  old_is_active := old.status <> 'withdrawn';
+  new_is_active := new.status <> 'withdrawn';
+  if new.opportunity_id is distinct from old.opportunity_id then
+    if old_is_active then
+      update public.opportunities
+         set applicant_count = greatest(applicant_count - 1, 0)
+       where id = old.opportunity_id;
+    end if;
+    if new_is_active then
+      update public.opportunities
+         set applicant_count = applicant_count + 1
+       where id = new.opportunity_id;
+    end if;
+  elsif old_is_active and not new_is_active then
     update public.opportunities
        set applicant_count = greatest(applicant_count - 1, 0)
      where id = old.opportunity_id;
-  elsif tg_op = 'UPDATE' and new.opportunity_id is distinct from old.opportunity_id then
-    update public.opportunities set applicant_count = greatest(applicant_count - 1, 0)
-     where id = old.opportunity_id;
-    update public.opportunities set applicant_count = applicant_count + 1
+  elsif not old_is_active and new_is_active then
+    update public.opportunities
+       set applicant_count = applicant_count + 1
      where id = new.opportunity_id;
   end if;
-  return coalesce(new, old);
+  return new;
 end;
 $$;
 
@@ -520,6 +557,20 @@ drop trigger if exists applications_count_trg on public.applications;
 create trigger applications_count_trg
   after insert or update or delete on public.applications
   for each row execute function public.refresh_opportunity_applicant_count();
+
+update public.opportunities o
+   set applicant_count = (
+     select count(*)::int
+       from public.applications a
+      where a.opportunity_id = o.id
+        and a.status <> 'withdrawn'
+   )
+ where applicant_count is distinct from (
+   select count(*)::int
+     from public.applications a
+    where a.opportunity_id = o.id
+      and a.status <> 'withdrawn'
+ );
 
 -- ---------------------------------------------------------------------------
 -- 5.4 Row Level Security
@@ -649,6 +700,30 @@ $$;
 revoke execute on function public.update_application_media(uuid, text, text, text, jsonb) from public, anon;
 grant execute on function public.update_application_media(uuid, text, text, text, jsonb) to authenticated;
 
+-- Applicants may withdraw only their own application before a final decision.
+create or replace function public.withdraw_application(p_application_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.applications
+     set status = 'withdrawn',
+         updated_at = now()
+   where id = p_application_id
+     and applicant_id = auth.uid()
+     and status in ('under_review', 'interview', 'shortlisted');
+
+  if not found then
+    raise exception 'APPLICATION_NOT_WITHDRAWABLE';
+  end if;
+end;
+$$;
+
+revoke execute on function public.withdraw_application(uuid) from public, anon;
+grant execute on function public.withdraw_application(uuid) to authenticated;
+
 -- 5.6 Aggregates: every displayed metric is computed here, once
 -- ---------------------------------------------------------------------------
 create or replace function public.platform_stats()
@@ -662,7 +737,7 @@ as $$
     'artists',       (select count(*) from public.profiles where role = 'artist'),
     'organisers',    (select count(*) from public.profiles where role = 'organiser'),
     'opportunities', (select count(*) from public.opportunities),
-    'applications',  (select count(*) from public.applications),
+    'applications',  (select count(*) from public.applications where status <> 'withdrawn'),
     'cities',        (select count(distinct city) from public.opportunities
                        where city is not null and btrim(city) <> '')
   );
@@ -796,6 +871,7 @@ as $$
         )
           from public.applications a
          where a.opportunity_id::text = o.id::text
+           and a.status <> 'withdrawn'
       ),
       '[]'::jsonb
     )
@@ -888,6 +964,7 @@ begin
          from public.applications a
         where a.id::text = evaluated.candidate_id
           and a.opportunity_id = event_id
+          and a.status <> 'withdrawn'
      )
   ) then
     raise exception 'Judge submission contains a candidate from another event.';

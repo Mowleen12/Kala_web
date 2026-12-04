@@ -21,7 +21,7 @@ import {
   MessageSquare,
   GraduationCap
 } from 'lucide-react';
-import { ApplicantReview, Opportunity, Thread } from '../types';
+import { ApplicantReview, Opportunity, OrganiserReviewStatus, Thread } from '../types';
 import { KalaStar } from './KalaLogo';
 import { StudentTag } from './HostTypeTag';
 import { MediaPreview } from './MediaPreview';
@@ -32,7 +32,7 @@ import { isDirectMediaUrl, isDeviceLocalUrl, mediaKind, linkHost, safeHttpUrl } 
 interface OrganiserApplicantsViewProps {
   applicants: ApplicantReview[];
   opportunities: Opportunity[];
-  onUpdateApplicantStatus: (applicantId: string, newStatus: ApplicantReview['status']) => void;
+  onUpdateApplicantStatus: (applicantId: string, newStatus: OrganiserReviewStatus) => void;
   threads: Thread[];
   onOpenThread?: (opportunityId: string, artistId: string) => void;
   selectedOpportunityId?: string;
@@ -144,6 +144,7 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
           </span>
         );
       case 'interview':
+      case 'shortlisted':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1">
             <Calendar className="w-3 h-3" />
@@ -162,6 +163,13 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-600 border border-zinc-200 flex items-center gap-1">
             <XCircle className="w-3 h-3" />
             Declined
+          </span>
+        );
+      case 'withdrawn':
+        return (
+          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-500 border border-zinc-200 flex items-center gap-1">
+            <XCircle className="w-3 h-3" />
+            Withdrawn
           </span>
         );
     }
@@ -235,6 +243,16 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
             }`}
           >
             Selected ({applicants.filter(a => a.status === 'selected').length})
+          </button>
+          <button
+            onClick={() => setStatusFilter('withdrawn')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              statusFilter === 'withdrawn'
+                ? 'bg-white text-zinc-900 shadow-xs'
+                : 'text-zinc-600 hover:text-zinc-900'
+            }`}
+          >
+            Withdrawn ({applicants.filter(a => a.status === 'withdrawn').length})
           </button>
         </div>
 
@@ -682,7 +700,7 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
                       </button>
                     );
                   })()}
-                  {app.status !== 'interview' && (
+                  {app.status !== 'withdrawn' && app.status !== 'interview' && (
                     <button
                       onClick={() => onUpdateApplicantStatus(app.id, 'interview')}
                       className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold border border-blue-200 transition-colors cursor-pointer"
@@ -692,7 +710,7 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
                     </button>
                   )}
 
-                  {app.status !== 'selected' && (
+                  {app.status !== 'withdrawn' && app.status !== 'selected' && (
                     <button
                       onClick={() => onUpdateApplicantStatus(app.id, 'selected')}
                       className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold border border-emerald-200 transition-colors cursor-pointer"
@@ -702,7 +720,7 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
                     </button>
                   )}
 
-                  {app.status !== 'rejected' && (
+                  {app.status !== 'withdrawn' && app.status !== 'rejected' && (
                     confirmingDeclineId === app.id ? (
                       <div className="flex items-center gap-1.5">
                         <button

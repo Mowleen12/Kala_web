@@ -19,7 +19,8 @@ import {
 import { 
   Application, 
   JudgeEvaluationSubmission, 
-  Opportunity 
+  Opportunity,
+  OrganiserReviewStatus
 } from '../types';
 import { CallTypeBadge } from './CallTypeBadge';
 import { 
@@ -32,7 +33,7 @@ interface OrganiserEvaluationsViewProps {
   opportunities: Opportunity[];
   applications: Application[];
   onOpenJudgeQr: (opp: Opportunity) => void;
-  onUpdateApplicantStatus?: (appId: string, status: Application['status']) => void;
+  onUpdateApplicantStatus?: (appId: string, status: OrganiserReviewStatus) => void;
   onSelectArtist?: (appId: string) => void;
   onOpenThread?: (opportunityId: string, artistId: string) => void;
   selectedOpportunityId?: string;

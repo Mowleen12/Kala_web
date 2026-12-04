@@ -1,5 +1,5 @@
 import { supabase as supabaseClient, isSupabaseConfigured } from './supabase';
-import { Application, ApplicationStatus, CallType, Opportunity, OpportunityStatus, OrganiserType, PlatformStats, VideoAttachment, ScriptAttachment } from '../types';
+import { Application, ApplicationStatus, CallType, Opportunity, OpportunityStatus, OrganiserReviewStatus, OrganiserType, PlatformStats, VideoAttachment, ScriptAttachment } from '../types';
 import { isCallType } from './offer';
 import { isDirectMediaUrl, mediaKind } from './media';
 import { isOpportunityOpen } from './opportunityStatus';
@@ -508,9 +508,31 @@ export async function updateApplicationMedia(
   return { error: null };
 }
 
+export async function withdrawApplication(
+  applicationId: string
+): Promise<{ error: string | null }> {
+  if (!(await isListingsReady())) {
+    return { error: 'Application withdrawal needs a live connection. Please try again once you are online.' };
+  }
+  const { error } = await supabase.rpc('withdraw_application', {
+    p_application_id: applicationId,
+  });
+  if (!error) return { error: null };
+
+  if (/function.*withdraw_application|schema cache/i.test(error.message)) {
+    return {
+      error: 'Application withdrawal is not enabled on the database yet — run the updated supabase/schema.sql in the Supabase SQL editor.',
+    };
+  }
+  if (error.message.includes('APPLICATION_NOT_WITHDRAWABLE')) {
+    return { error: 'This application has already been reviewed and can no longer be withdrawn.' };
+  }
+  return { error: friendlyListingError(error.message) };
+}
+
 export async function updateApplicationStatus(
   id: string,
-  patch: { status?: ApplicationStatus; rating?: number | null }
+  patch: { status?: OrganiserReviewStatus; rating?: number | null }
 ): Promise<{ error: string | null }> {
   // Without a live database there is no row to update — return a usable message
   // instead of throwing a TypeError out of the click handler.
