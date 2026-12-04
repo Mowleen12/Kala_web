@@ -23,7 +23,7 @@ import { HostTypeTag, CollegeOnlyTag, StudentTag } from './HostTypeTag';
 import { CallTypeBadge } from './CallTypeBadge';
 import { VideoPlayer } from './VideoPlayer';
 import { getDraft, setDraft, clearDraft } from '../lib/drafts';
-import { isLocalMediaUrl, resolveMediaUrl, storeLocalMedia } from '../lib/localMedia';
+import { uploadToCloudinary } from '../lib/cloudinary';
 import { loadProfileSkills, loadProfileText } from '../lib/profile';
 import { IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, formatMB } from '../lib/limits';
 import { validateApplyForm } from '../lib/applyForm';
@@ -99,6 +99,7 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
   const [isAddingVideoLink, setIsAddingVideoLink] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -176,20 +177,29 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (file.size > IMAGE_MAX_BYTES) {
-        setSubmitError(`Image ${file.name} exceeds max limit of ${formatMB(IMAGE_MAX_BYTES)}.`);
-        continue;
+    setSubmitError(null);
+    setIsUploadingMedia(true);
+    try {
+      for (const file of Array.from(files)) {
+        if (file.size > IMAGE_MAX_BYTES) {
+          setSubmitError(`Image ${file.name} exceeds max limit of ${formatMB(IMAGE_MAX_BYTES)}.`);
+          continue;
+        }
+        try {
+          const result = await uploadToCloudinary(file, {
+            folder: 'kala-applications',
+            resourceType: 'image',
+          });
+          setPhotographs((prev) => [...prev, result.secureUrl]);
+        } catch (err) {
+          setSubmitError(`Failed to upload image ${file.name}: ${err instanceof Error ? err.message : 'Please try again.'}`);
+          break;
+        }
       }
-      try {
-        const storedUrl = await storeLocalMedia(file);
-        setPhotographs((prev) => [...prev, storedUrl]);
-      } catch (err) {
-        console.warn('Failed to store image:', err);
-      }
+    } finally {
+      setIsUploadingMedia(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const removePhoto = (index: number) => {
@@ -201,21 +211,30 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (file.size > VIDEO_MAX_BYTES) {
-        setSubmitError(`Video ${file.name} exceeds max limit of ${formatMB(VIDEO_MAX_BYTES)}.`);
-        continue;
+    setSubmitError(null);
+    setIsUploadingMedia(true);
+    try {
+      for (const file of Array.from(files)) {
+        if (file.size > VIDEO_MAX_BYTES) {
+          setSubmitError(`Video ${file.name} exceeds max limit of ${formatMB(VIDEO_MAX_BYTES)}.`);
+          continue;
+        }
+        try {
+          const result = await uploadToCloudinary(file, {
+            folder: 'kala-applications',
+            resourceType: 'video',
+          });
+          const title = file.name.replace(/\.[^/.]+$/, '');
+          setVideos((prev) => [...prev, { url: result.secureUrl, title }]);
+        } catch (err) {
+          setSubmitError(`Failed to upload video ${file.name}: ${err instanceof Error ? err.message : 'Please try again.'}`);
+          break;
+        }
       }
-      try {
-        const storedUrl = await storeLocalMedia(file);
-        const title = file.name.replace(/\.[^/.]+$/, '');
-        setVideos((prev) => [...prev, { url: storedUrl, title }]);
-      } catch (err) {
-        console.warn('Failed to store video:', err);
-      }
+    } finally {
+      setIsUploadingMedia(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleAddVideoLink = () => {
@@ -239,20 +258,29 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      try {
-        const storedUrl = await storeLocalMedia(file);
-        const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-        setScripts((prev) => [
-          ...prev,
-          { url: storedUrl, title: file.name, size: `${sizeMb} MB` },
-        ]);
-      } catch (err) {
-        console.warn('Failed to store document:', err);
+    setSubmitError(null);
+    setIsUploadingMedia(true);
+    try {
+      for (const file of Array.from(files)) {
+        try {
+          const result = await uploadToCloudinary(file, {
+            folder: 'kala-applications',
+            resourceType: 'raw',
+          });
+          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+          setScripts((prev) => [
+            ...prev,
+            { url: result.secureUrl, title: file.name, size: `${sizeMb} MB` },
+          ]);
+        } catch (err) {
+          setSubmitError(`Failed to upload document ${file.name}: ${err instanceof Error ? err.message : 'Please try again.'}`);
+          break;
+        }
       }
+    } finally {
+      setIsUploadingMedia(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const removeScript = (index: number) => {
@@ -261,7 +289,7 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || isUploadingMedia) return;
 
     const errs = validateApplyForm({ experienceYears, city, skills: skills.join(', ') });
     setFieldErrors(errs);
@@ -714,10 +742,10 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploadingMedia}
               className="w-full py-3.5 px-6 rounded-2xl bg-[#E45826] hover:bg-[#D44716] active:scale-98 text-white text-sm font-bold shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              {isSubmitting ? 'Transmitting Registration...' : 'Submit Event Registration'}
+              {isUploadingMedia ? 'Uploading Media...' : isSubmitting ? 'Transmitting Registration...' : 'Submit Event Registration'}
             </button>
           </div>
         </form>
