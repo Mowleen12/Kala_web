@@ -631,9 +631,15 @@ export const OrganiserApplicantsView: React.FC<OrganiserApplicantsViewProps> = (
                         <ExternalLink className="w-3.5 h-3.5 text-[#E45826] shrink-0" />
                       </a>
                     )}
-                    {app.reelUrl && isDeviceLocalUrl(app.reelUrl) && (
+                    {[
+                      app.reelUrl,
+                      app.portfolioUrl,
+                      ...(app.photographs || []),
+                      ...(app.videos || []).map((video) => video.url),
+                      ...(app.scripts || []).map((script) => script.url),
+                    ].some((url) => Boolean(url && isDeviceLocalUrl(url))) && (
                       <p className="text-[11px] text-zinc-500 italic">
-                        Submitted media is no longer available — it was uploaded before shared storage was connected.
+                        Ask the applicant to restore missing files from My Applications by uploading the originals again.
                       </p>
                     )}
                     {app.portfolioUrl && safeHttpUrl(app.portfolioUrl) && (

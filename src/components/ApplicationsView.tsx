@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { FileText, Calendar, MapPin, CheckCircle2, Clock, AlertCircle, MessageSquare, Play, ExternalLink, ArrowRight } from 'lucide-react';
+import { FileText, Calendar, MapPin, CheckCircle2, Clock, AlertCircle, MessageSquare, Play, ExternalLink, ArrowRight, Upload, X } from 'lucide-react';
 import { KalaStar } from './KalaLogo';
 import { MediaPreview } from './MediaPreview';
-import { Application, Opportunity, Thread } from '../types';
+import { Application, Opportunity, ScriptAttachment, Thread, VideoAttachment } from '../types';
 import { isUnread } from '../lib/threads';
-import { getOptimizedCloudinaryUrl } from '../lib/cloudinary';
+import { getOptimizedCloudinaryUrl, uploadToCloudinary } from '../lib/cloudinary';
 import { isDirectMediaUrl, isDeviceLocalUrl, mediaKind, linkHost, safeHttpUrl } from '../lib/media';
+import { IMAGE_MAX_BYTES, VIDEO_MAX_BYTES, formatMB } from '../lib/limits';
+import { ApplicationMediaUpdate } from '../lib/listings';
 import { StudentTag } from './HostTypeTag';
 
 interface ApplicationsViewProps {
@@ -14,6 +16,10 @@ interface ApplicationsViewProps {
   opportunities: Opportunity[];
   threads: Thread[];
   onOpenThread?: (opportunityId: string) => void;
+  onRepairMedia?: (
+    applicationId: string,
+    media: ApplicationMediaUpdate
+  ) => Promise<{ error: string | null }>;
   onExplore: () => void;
 }
 
@@ -22,6 +28,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   opportunities,
   threads,
   onOpenThread,
+  onRepairMedia,
   onExplore,
 }) => {
   const getStatusBadge = (status: Application['status']) => {
@@ -102,6 +109,13 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 
         {applications.map((app) => {
           const oppBanner = opportunities.find((o) => o.id === app.opportunityId)?.imageUrl;
+          const hasDeviceLocalMedia = [
+            app.mediaUrl,
+            app.portfolioUrl,
+            ...(app.photographs || []),
+            ...(app.videos || []).map((video) => video.url),
+            ...(app.scripts || []).map((script) => script.url),
+          ].some((url) => Boolean(url && isDeviceLocalUrl(url)));
           return (
           <motion.div
             key={app.id}
@@ -152,7 +166,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                 <div className="pt-1">
                   {isDeviceLocalUrl(app.mediaUrl) ? (
                     <p className="text-[11px] text-zinc-500 italic">
-                      Submitted media is no longer available — apply again with a fresh upload.
+                      This file was stored only on the device that submitted it.
                     </p>
                   ) : isDirectMediaUrl(app.mediaUrl) ? (
                     mediaKind(app.mediaUrl) === 'image' ? (
@@ -191,6 +205,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                   )}
                 </div>
               )}
+              {hasDeviceLocalMedia && (!app.mediaUrl || !isDeviceLocalUrl(app.mediaUrl)) && (
+                <p className="pt-1 text-[11px] text-zinc-500 italic">
+                  Some older attachments were stored only on the device that submitted them.
+                </p>
+              )}
+              {hasDeviceLocalMedia && onRepairMedia && (
+                <LegacyMediaRepair application={app} onSave={onRepairMedia} />
+              )}
             </div>
 
             <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-100">
@@ -220,3 +242,141 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
     </div>
   );
 };
+
+function LegacyMediaRepair({
+  application,
+  onSave,
+}: {
+  application: Application;
+  onSave: NonNullable<ApplicationsViewProps['onRepairMedia']>;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [videos, setVideos] = useState<File[]>([]);
+  const [documents, setDocuments] = useState<File[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isSaving) return;
+    if (photos.length + videos.length + documents.length === 0) {
+      setError('Choose at least one original file to restore this submission.');
+      return;
+    }
+
+    setIsSaving(true);
+    setError(null);
+    try {
+      for (const file of photos) {
+        if (file.size > IMAGE_MAX_BYTES) {
+          throw new Error(`${file.name} exceeds the ${formatMB(IMAGE_MAX_BYTES)} image limit.`);
+        }
+      }
+      for (const file of videos) {
+        if (file.size > VIDEO_MAX_BYTES) {
+          throw new Error(`${file.name} exceeds the ${formatMB(VIDEO_MAX_BYTES)} video limit.`);
+        }
+      }
+
+      const uploadedPhotos: string[] = [];
+      for (const file of photos) {
+        const uploaded = await uploadToCloudinary(file, {
+          folder: 'kala-applications',
+          resourceType: 'image',
+        });
+        uploadedPhotos.push(uploaded.secureUrl);
+      }
+
+      const uploadedVideos: VideoAttachment[] = [];
+      for (const file of videos) {
+        const uploaded = await uploadToCloudinary(file, {
+          folder: 'kala-applications',
+          resourceType: 'video',
+        });
+        uploadedVideos.push({
+          title: file.name.replace(/\.[^/.]+$/, ''),
+          url: uploaded.secureUrl,
+        });
+      }
+
+      const uploadedDocuments: ScriptAttachment[] = [];
+      for (const file of documents) {
+        const uploaded = await uploadToCloudinary(file, {
+          folder: 'kala-applications',
+          resourceType: 'raw',
+        });
+        uploadedDocuments.push({
+          name: file.name,
+          title: file.name,
+          url: uploaded.secureUrl,
+          size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        });
+      }
+
+      const keptPhotos = (application.photographs || []).filter((url) => !isDeviceLocalUrl(url));
+      const keptVideos = (application.videos || []).filter((video) => !isDeviceLocalUrl(video.url));
+      const keptDocuments = (application.scripts || []).filter((script) => !isDeviceLocalUrl(script.url));
+      const media: ApplicationMediaUpdate = {
+        photographs: [...keptPhotos, ...uploadedPhotos],
+        videos: [...keptVideos, ...uploadedVideos],
+        scripts: [...keptDocuments, ...uploadedDocuments],
+      };
+      const result = await onSave(application.id, media);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setIsOpen(false);
+      setPhotos([]);
+      setVideos([]);
+      setDocuments([]);
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'Media recovery failed. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="pt-2">
+      {!isOpen ? (
+        <button
+          type="button"
+          onClick={() => setIsOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF2EB] border border-[#FAD7C8] text-[#E45826] text-[11px] font-bold hover:bg-[#FCE4D9] transition-colors cursor-pointer"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          Restore missing media
+        </button>
+      ) : (
+        <form onSubmit={save} className="mt-2 p-3 rounded-xl border border-[#EDE8E0] bg-[#FAF8F5] space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] text-zinc-600">
+              Select the original files again. They will be uploaded to shared storage and attached to this submission.
+            </p>
+            <button type="button" onClick={() => setIsOpen(false)} aria-label="Cancel media recovery" className="text-zinc-400 hover:text-zinc-700 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <label className="block text-[11px] font-semibold text-zinc-700">
+            Photos
+            <input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(event) => setPhotos(Array.from(event.target.files || []))} className="mt-1 block w-full text-[11px] font-normal" />
+          </label>
+          <label className="block text-[11px] font-semibold text-zinc-700">
+            Videos
+            <input type="file" accept="video/mp4,video/quicktime,video/webm" multiple onChange={(event) => setVideos(Array.from(event.target.files || []))} className="mt-1 block w-full text-[11px] font-normal" />
+          </label>
+          <label className="block text-[11px] font-semibold text-zinc-700">
+            Documents
+            <input type="file" accept=".pdf,.doc,.docx,.txt" multiple onChange={(event) => setDocuments(Array.from(event.target.files || []))} className="mt-1 block w-full text-[11px] font-normal" />
+          </label>
+          {error && <p role="alert" className="text-[11px] text-red-600">{error}</p>}
+          <button type="submit" disabled={isSaving} className="px-3 py-1.5 rounded-full bg-[#E45826] hover:bg-[#D44716] disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer disabled:cursor-wait">
+            {isSaving ? 'Uploading…' : 'Upload and restore'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}

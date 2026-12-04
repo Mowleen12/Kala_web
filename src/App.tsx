@@ -60,6 +60,7 @@ import {
   applyToOpportunity,
   createOpportunity,
   updateApplicationStatus,
+  updateApplicationMedia,
   subscribeApplications,
   subscribeOpportunities,
   fetchPlatformStats,
@@ -80,6 +81,8 @@ import {
   PortalMode, 
   Opportunity, 
   Application, 
+  ScriptAttachment,
+  VideoAttachment,
   UserStats,
   OrganiserProfile,
   OrganiserStats,
@@ -820,8 +823,8 @@ export default function App() {
       skills?: string[];
       city?: string;
       photographs?: string[];
-      videos?: any[];
-      scripts?: any[];
+      videos?: VideoAttachment[];
+      scripts?: ScriptAttachment[];
     }
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!currentUser) return { ok: false, error: 'Please sign in to apply.' };
@@ -851,6 +854,34 @@ export default function App() {
     setApplications((prev) => [data, ...prev]);
     showToast(`Application sent to ${opp.title} — track it under Applications.`);
     return { ok: true };
+  };
+
+  const handleRepairApplicationMedia = async (
+    applicationId: string,
+    media: { photographs: string[]; videos: VideoAttachment[]; scripts: ScriptAttachment[] }
+  ): Promise<{ error: string | null }> => {
+    const { error } = await updateApplicationMedia(applicationId, media);
+    if (error) return { error };
+
+    const primaryMedia = media.videos[0]?.url || media.photographs[0] || null;
+    setApplications((prev) =>
+      prev.map((application) =>
+        application.id === applicationId
+          ? {
+              ...application,
+              photographs: media.photographs,
+              videos: media.videos,
+              scripts: media.scripts,
+              reelUrl: primaryMedia,
+              mediaUrl: primaryMedia,
+              portfolioUrl: media.scripts[0]?.url || null,
+              fileName: media.scripts[0]?.name || media.scripts[0]?.title || null,
+            }
+          : application
+      )
+    );
+    showToast('Submission media restored and shared with the organiser.');
+    return { error: null };
   };
 
   const handleSelectCategory = (catName: string) => {
@@ -1328,6 +1359,7 @@ export default function App() {
                   opportunities={opportunities}
                   threads={threads}
                   onOpenThread={openArtistThread}
+                  onRepairMedia={handleRepairApplicationMedia}
                   onExplore={() => setCurrentArtistTab('discover')}
                 />
               )}

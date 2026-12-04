@@ -467,6 +467,7 @@ create table if not exists public.applications (
   portfolio_url     text,
   reel_url          text,
   file_name         text,
+  media_attachments jsonb not null default '{"photographs":[],"videos":[],"scripts":[]}'::jsonb,
   -- Set by the reviewing organiser only (column grant, see 5.5).
   status            text not null default 'under_review'
                     check (status in ('under_review', 'interview', 'selected', 'rejected')),
@@ -483,6 +484,9 @@ create index if not exists applications_status_idx on public.applications (statu
 
 -- College snapshot of the applicant at submission time (spec 2026-10-27).
 alter table public.applications add column if not exists applicant_college text;
+alter table public.applications
+  add column if not exists media_attachments jsonb not null
+  default '{"photographs":[],"videos":[],"scripts":[]}'::jsonb;
 
 -- ---------------------------------------------------------------------------
 -- 5.3 Triggers: applicant_count stays correct no matter who writes
@@ -612,6 +616,39 @@ grant update (status, rating, updated_at)
   on table public.applications to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- Applicants may replace only their own submission media through this
+-- security-definer function; they do not receive direct UPDATE privileges.
+create or replace function public.update_application_media(
+  p_application_id uuid,
+  p_reel_url text,
+  p_portfolio_url text,
+  p_file_name text,
+  p_media_attachments jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.applications
+     set reel_url = p_reel_url,
+         portfolio_url = p_portfolio_url,
+         file_name = p_file_name,
+         media_attachments = coalesce(p_media_attachments, '{"photographs":[],"videos":[],"scripts":[]}'::jsonb),
+         updated_at = now()
+   where id = p_application_id
+     and applicant_id = auth.uid();
+
+  if not found then
+    raise exception 'APPLICATION_MEDIA_NOT_FOUND';
+  end if;
+end;
+$$;
+
+revoke execute on function public.update_application_media(uuid, text, text, text, jsonb) from public, anon;
+grant execute on function public.update_application_media(uuid, text, text, text, jsonb) to authenticated;
+
 -- 5.6 Aggregates: every displayed metric is computed here, once
 -- ---------------------------------------------------------------------------
 create or replace function public.platform_stats()
@@ -750,6 +787,7 @@ as $$
             'portfolio_url', a.portfolio_url,
             'reel_url', a.reel_url,
             'file_name', a.file_name,
+            'media_attachments', a.media_attachments,
             'status', a.status,
             'rating', a.rating,
             'created_at', a.created_at

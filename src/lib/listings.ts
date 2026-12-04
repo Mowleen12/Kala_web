@@ -93,19 +93,6 @@ const rowToOpportunity = (r: any): Opportunity => ({
 
 const extraMediaKey = (appId: string) => `kala_app_extra_media_${appId}`;
 
-export function saveApplicationExtraMedia(
-  appId: string,
-  extra: {
-    photographs?: string[];
-    videos?: VideoAttachment[];
-    scripts?: ScriptAttachment[];
-  }
-) {
-  try {
-    localStorage.setItem(extraMediaKey(appId), JSON.stringify(extra));
-  } catch {}
-}
-
 export function getApplicationExtraMedia(appId: string): {
   photographs?: string[];
   videos?: VideoAttachment[];
@@ -122,21 +109,31 @@ export function getApplicationExtraMedia(appId: string): {
 const rowToApplication = (r: any): Application => {
   const opp = r.opportunities || {};
   const extra = getApplicationExtraMedia(r.id);
+  const storedMedia =
+    r.media_attachments && typeof r.media_attachments === 'object'
+      ? r.media_attachments
+      : {};
+  const storedPhotos = Array.isArray(storedMedia.photographs) ? storedMedia.photographs : [];
+  const storedVideos = Array.isArray(storedMedia.videos) ? storedMedia.videos : [];
+  const storedScripts = Array.isArray(storedMedia.scripts) ? storedMedia.scripts : [];
 
   // Formulate multiple photos fallback from single photo if none uploaded
-  let photographs: string[] = r.photographs || extra?.photographs || [];
+  let photographs: string[] =
+    storedPhotos.length > 0 ? storedPhotos : r.photographs || extra?.photographs || [];
   if (photographs.length === 0 && r.reel_url && isDirectMediaUrl(r.reel_url) && mediaKind(r.reel_url) === 'image') {
     photographs = [r.reel_url];
   }
 
   // Formulate multiple videos fallback from reel_url if none uploaded
-  let videos: VideoAttachment[] = r.videos || extra?.videos || [];
+  let videos: VideoAttachment[] =
+    storedVideos.length > 0 ? storedVideos : r.videos || extra?.videos || [];
   if (videos.length === 0 && r.reel_url && (!isDirectMediaUrl(r.reel_url) || mediaKind(r.reel_url) === 'video')) {
     videos = [{ id: `v-${r.id}-1`, title: 'Main Performance Video', url: r.reel_url }];
   }
 
   // Formulate multiple scripts fallback
-  let scripts: ScriptAttachment[] = r.scripts || extra?.scripts || [];
+  let scripts: ScriptAttachment[] =
+    storedScripts.length > 0 ? storedScripts : r.scripts || extra?.scripts || [];
   if (scripts.length === 0 && r.portfolio_url) {
     scripts = [{ id: `doc-${r.id}-1`, name: r.file_name || 'Portfolio / Script', url: r.portfolio_url }];
   }
@@ -181,6 +178,12 @@ const APPLICATION_SELECT =
 
 function friendlyListingError(raw: string | undefined | null): string {
   const msg = raw || '';
+  if (
+    msg.includes('media_attachments') &&
+    (/column|schema cache|could not find/i.test(msg))
+  ) {
+    return 'Shared application media storage is not enabled yet — run the updated supabase/schema.sql in the Supabase SQL editor.';
+  }
   if (msg.includes('unique constraint') || msg.includes('duplicate key')) {
     return 'You have already applied to this opportunity.';
   }
@@ -413,6 +416,12 @@ export interface ApplyInput {
   scripts?: ScriptAttachment[];
 }
 
+export interface ApplicationMediaUpdate {
+  photographs: string[];
+  videos: VideoAttachment[];
+  scripts: ScriptAttachment[];
+}
+
 export async function applyToOpportunity(
   input: ApplyInput
 ): Promise<{ data: Application | null; error: string | null }> {
@@ -425,6 +434,19 @@ export async function applyToOpportunity(
   const firstVideo = input.videos?.[0]?.url || input.reelUrl || null;
   const firstDoc = input.scripts?.[0]?.url || input.portfolioUrl || null;
   const firstDocName = input.scripts?.[0]?.name || input.fileName || null;
+  const mediaUrls = [
+    ...(input.photographs || []),
+    ...(input.videos || []).map((video) => video.url),
+    ...(input.scripts || []).map((script) => script.url),
+    input.reelUrl || '',
+    input.portfolioUrl || '',
+  ];
+  if (mediaUrls.some((url) => url.startsWith('blob:') || url.startsWith('kala-idb:'))) {
+    return {
+      data: null,
+      error: 'Some attachments are only available on this device. Please re-upload them before submitting.',
+    };
+  }
 
   const { data, error } = await supabase
     .from('applications')
@@ -442,6 +464,11 @@ export async function applyToOpportunity(
       portfolio_url: firstDoc,
       reel_url: firstVideo,
       file_name: firstDocName,
+      media_attachments: {
+        photographs: input.photographs || [],
+        videos: input.videos || [],
+        scripts: input.scripts || [],
+      },
       status: 'under_review',
     })
     .select(APPLICATION_SELECT)
@@ -449,15 +476,36 @@ export async function applyToOpportunity(
 
   if (error) return { data: null, error: friendlyListingError(error.message) };
 
-  if (data?.id) {
-    saveApplicationExtraMedia(data.id, {
-      photographs: input.photographs,
-      videos: input.videos,
-      scripts: input.scripts,
-    });
-  }
-
   return { data: rowToApplication(data), error: null };
+}
+
+/** Replace device-local legacy media with shared URLs uploaded by the applicant. */
+export async function updateApplicationMedia(
+  applicationId: string,
+  media: ApplicationMediaUpdate
+): Promise<{ error: string | null }> {
+  if (!(await isListingsReady())) {
+    return { error: 'Media recovery needs a live connection. Please try again once you are online.' };
+  }
+  const { error } = await supabase.rpc('update_application_media', {
+    p_application_id: applicationId,
+    p_reel_url: media.videos[0]?.url || media.photographs[0] || null,
+    p_portfolio_url: media.scripts[0]?.url || null,
+    p_file_name: media.scripts[0]?.name || media.scripts[0]?.title || null,
+    p_media_attachments: media,
+  });
+  if (error) {
+    if (/function.*update_application_media|schema cache/i.test(error.message)) {
+      return {
+        error: 'Media recovery is not enabled on the database yet — run the updated supabase/schema.sql in the Supabase SQL editor.',
+      };
+    }
+    if (error.message.includes('APPLICATION_MEDIA_NOT_FOUND')) {
+      return { error: 'This submission could not be found or is no longer available to your account.' };
+    }
+    return { error: friendlyListingError(error.message) };
+  }
+  return { error: null };
 }
 
 export async function updateApplicationStatus(

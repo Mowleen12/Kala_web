@@ -82,3 +82,5 @@ src/
 ## Notes
 
 This project is configured for local development and deployment in a standard Vite environment. For production setup, ensure your Supabase and Cloudinary environment values are configured securely and not committed to source control.
+
+After deploying application media updates, run the latest `supabase/schema.sql` in the Supabase SQL editor. Existing device-only submission files cannot be recovered from the organiser's device; the applicant can restore them by uploading the original files again from **My Applications**.
