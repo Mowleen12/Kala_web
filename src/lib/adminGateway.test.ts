@@ -5,6 +5,7 @@ import {
   isActionAllowed,
   ENTITY_COLUMNS,
 } from '../../supabase/functions/portal-gateway/core';
+import { buildInvokeBody, gatewayErrorFrom } from './adminGateway';
 
 test('parse accepts a valid list request', () => {
   const r = parseGatewayRequest({ entity: 'profiles', action: 'list', search: 'ada', page: 2 });
@@ -61,4 +62,32 @@ test('parse keeps only writable payload fields plus create pass-throughs', () =>
     assert.equal(r.request.payload?.role, 'artist');
     assert.ok(!('id' in (r.request.payload ?? {})));
   }
+});
+
+test('buildInvokeBody maps list options to the gateway contract', () => {
+  const body = buildInvokeBody('opportunities', 'list', {
+    search: 'stage',
+    filters: { status: 'active' },
+    page: 2,
+    pageSize: 50,
+  });
+  assert.deepEqual(body, {
+    entity: 'opportunities',
+    action: 'list',
+    search: 'stage',
+    filters: { status: 'active' },
+    page: 2,
+    pageSize: 50,
+  });
+});
+
+test('buildInvokeBody omits undefined option keys', () => {
+  const body = buildInvokeBody('profiles', 'delete', { id: 'p1' });
+  assert.deepEqual(body, { entity: 'profiles', action: 'delete', id: 'p1' });
+});
+
+test('gatewayErrorFrom prefers the gateway error field', () => {
+  assert.equal(gatewayErrorFrom({ error: 'Not found.' }), 'Not found.');
+  assert.equal(gatewayErrorFrom(null, 'network down'), 'network down');
+  assert.equal(gatewayErrorFrom(null, null), 'Something went wrong.');
 });
