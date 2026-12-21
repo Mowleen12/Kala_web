@@ -1,0 +1,210 @@
+import { createClient, jwtDecode } from 'npm:@supabase/supabase-js@2';
+import { parseGatewayRequest, ENTITY_COLUMNS, type GatewayRequest } from './core.ts';
+
+const portalUrl = Deno.env.get('PORTAL_SUPABASE_URL') ?? '';
+const portalServiceKey = Deno.env.get('PORTAL_SERVICE_ROLE_KEY') ?? '';
+const adminServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const adminUrl = Deno.env.get('SUPABASE_URL') ?? '';
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+  if (!portalUrl || !portalServiceKey || !adminServiceKey || !adminUrl) {
+    return json({ error: 'Gateway secrets are not configured.' }, 500);
+  }
+
+  // verify_jwt (platform) already proved this is an admin-project session;
+  // decode the same token only for audit identity.
+  let adminId = 'unknown';
+  let adminEmail: string | undefined;
+  try {
+    const auth = req.headers.get('Authorization') ?? '';
+    const claims = jwtDecode(auth.replace(/^Bearer\s+/i, ''));
+    adminId = (claims as Record<string, unknown>).sub as string ?? 'unknown';
+    adminEmail = (claims as Record<string, unknown>).email as string | undefined;
+  } catch {
+    return json({ error: 'Invalid session.' }, 401);
+  }
+
+  let parsed;
+  try {
+    parsed = parseGatewayRequest(await req.json());
+  } catch {
+    return json({ error: 'Invalid JSON body.' });
+  }
+  if (!parsed.ok) return json({ error: parsed.error });
+  const request = parsed.request;
+
+  const portal = createClient(portalUrl, portalServiceKey, { auth: { persistSession: false } });
+  const admin = createClient(adminUrl, adminServiceKey, { auth: { persistSession: false } });
+
+  try {
+    const result = await handle(portal, admin, request);
+    if (result.error) return json({ error: result.error });
+
+    if (request.action === 'create' || request.action === 'update' || request.action === 'delete') {
+      await admin.from('admin_audit_log').insert({
+        admin_id: adminId,
+        admin_email: adminEmail,
+        entity: request.entity,
+        action: request.action,
+        entity_id: request.id ?? (result.row?.id as string | undefined) ?? null,
+        detail: { payload: request.payload ?? {}, result: result.row ?? null },
+      });
+    }
+
+    return json(result);
+  } catch (err) {
+    console.error('[portal-gateway]', err);
+    return json({ error: 'Gateway request failed.' });
+  }
+});
+
+type HandlerResult = {
+  rows?: Record<string, unknown>[];
+  row?: Record<string, unknown> | null;
+  count?: number | null;
+  error?: string;
+};
+
+async function handle(
+  portal: ReturnType<typeof createClient>,
+  admin: ReturnType<typeof createClient>,
+  req: GatewayRequest
+): Promise<HandlerResult> {
+  const cols = ENTITY_COLUMNS[req.entity];
+  // audit rows live in the ADMIN project; everything else in the portal project.
+  const db = req.entity === 'audit_log' ? admin : portal;
+  const table = req.entity === 'audit_log' ? 'admin_audit_log' : req.entity;
+
+  if (req.action === 'list') {
+    // profiles has no created_at — order by updated_at there.
+    const orderCol = req.entity === 'profiles' ? 'updated_at' : 'created_at';
+    const pageSize = req.pageSize ?? 25;
+    const from = ((req.page ?? 1) - 1) * pageSize;
+    let q = db
+      .from(table)
+      .select(cols.readable.join(','), { count: 'exact' })
+      .range(from, from + pageSize - 1)
+      .order(orderCol, { ascending: false });
+
+    if (req.search && cols.searchable.length) {
+      const term = req.search.replace(/[%_,()]/g, '');
+      q = q.or(cols.searchable.map((c) => `${c}.ilike.%${term}%`).join(','));
+    }
+    for (const [k, v] of Object.entries(req.filters ?? {})) q = q.eq(k, v);
+
+    const { data, error, count } = await q;
+    if (error) return { error: error.message };
+    return { rows: data ?? [], count };
+  }
+
+  if (req.action === 'get') {
+    const { data, error } = await db
+      .from(table)
+      .select(cols.readable.join(','))
+      .eq('id', req.id!)
+      .maybeSingle();
+    if (error) return { error: error.message };
+    if (!data) return { error: 'Not found.' };
+    return { row: data };
+  }
+
+  if (req.action === 'update') {
+    const { data, error } = await db
+      .from(table)
+      .update({ ...req.payload, updated_at: new Date().toISOString() })
+      .eq('id', req.id!)
+      .select(cols.readable.join(','));
+    if (error) return { error: error.message };
+    if (!data?.length) return { error: 'Not found.' };
+    return { row: data[0] };
+  }
+
+  if (req.action === 'delete') {
+    if (req.entity === 'profiles') {
+      // FKs cascade from auth.users — this is the only correct delete path.
+      const { error } = await portal.auth.admin.deleteUser(req.id!);
+      if (error) return { error: error.message };
+      return { row: { id: req.id } };
+    }
+    const { data, error } = await db.from(table).delete().eq('id', req.id!).select('id');
+    if (error) return { error: error.message };
+    if (!data?.length) return { error: 'Not found.' };
+    return { row: data[0] };
+  }
+
+  // ---- create ----
+  if (req.entity === 'profiles') {
+    const p = req.payload!;
+    const { data, error } = await portal.auth.admin.createUser({
+      email: String(p.email),
+      password: String(p.password),
+      email_confirm: true,
+      user_metadata: {
+        full_name: String(p.full_name ?? ''),
+        role: String(p.role ?? 'artist'),
+      },
+    });
+    if (error) return { error: error.message };
+    const { data: profile, error: pErr } = await portal
+      .from('profiles')
+      .upsert(
+        {
+          id: data.user.id,
+          role: String(p.role ?? 'artist'),
+          display_name: String(p.full_name ?? ''),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      )
+      .select();
+    if (pErr) return { error: pErr.message };
+    return { row: profile?.[0] ?? { id: data.user.id } };
+  }
+
+  if (req.entity === 'opportunities') {
+    const p = { ...req.payload! };
+    // NOT NULL columns with safe defaults (schema backfills legacy rows the same way).
+    p.venue = p.venue ?? '';
+    p.city = p.city ?? '';
+    p.date_range = p.date_range ?? '';
+    p.description = p.description ?? '';
+    p.image_url = p.image_url ||
+      'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=700&q=80';
+    const { data: org } = await portal
+      .from('profiles')
+      .select('display_name, avatar_url')
+      .eq('id', String(p.organiser_id))
+      .maybeSingle();
+    p.organiser_name = org?.display_name ?? null;
+    p.organiser_avatar = org?.avatar_url ?? null;
+    const { data, error } = await portal.from('opportunities').insert(p).select();
+    if (error) return { error: error.message };
+    return { row: data?.[0] };
+  }
+
+  if (req.entity === 'applications') {
+    const p = { ...req.payload! };
+    const { data: applicant } = await portal
+      .from('profiles')
+      .select('display_name, avatar_url, role')
+      .eq('id', String(p.applicant_id))
+      .maybeSingle();
+    if (!applicant) return { error: 'Applicant profile not found.' };
+    p.applicant_name = applicant.display_name ?? 'Unknown';
+    p.applicant_avatar = applicant.avatar_url ?? null;
+    p.applicant_role = applicant.role ?? null;
+    p.media_attachments = p.media_attachments ?? { photographs: [], videos: [], scripts: [] };
+    const { data, error } = await portal.from('applications').insert(p).select();
+    if (error) return { error: error.message };
+    return { row: data?.[0] };
+  }
+
+  return { error: 'Unhandled request.' };
+}
