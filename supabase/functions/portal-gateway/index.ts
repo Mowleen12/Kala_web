@@ -1,4 +1,7 @@
-import { createClient, jwtDecode } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2';
+// supabase-js does not re-export jwtDecode (auth-js dropped it) — named-import
+// failure here links the module graph wrong and the function never boots.
+import { jwtDecode } from 'npm:jwt-decode@4';
 import { parseGatewayRequest, ENTITY_COLUMNS, type GatewayRequest } from './core.ts';
 
 const portalUrl = Deno.env.get('PORTAL_SUPABASE_URL') ?? '';
