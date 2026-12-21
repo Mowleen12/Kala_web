@@ -35,6 +35,7 @@ import { JudgeQrModal } from './components/JudgeQrModal';
 import { OrganizerPublicProfileModal } from './components/OrganizerPublicProfileModal';
 import { PostOpportunityModal } from './components/PostOpportunityModal';
 import { KalaStar } from './components/KalaLogo';
+import { AdminApp } from './admin/AdminApp';
 
 // Supabase auth & Cloudinary media integrations
 import { 
@@ -170,6 +171,12 @@ export default function App() {
   // authReady keeps the gateway from flashing while the session is resolved.
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+
+  // Admin area (?portal=admin) runs its own auth against the separate admin
+  // database — it must not wait on (or share) the portal session.
+  const [isAdminMode] = useState(
+    () => new URLSearchParams(window.location.search).get('portal') === 'admin'
+  );
 
   // Portal mode: can be overridden to 'judge' via direct link, QR scan, or button
   const [overridePortalMode, setOverridePortalMode] = useState<PortalMode | null>(null);
@@ -1099,6 +1106,11 @@ export default function App() {
       showToast(e?.message || 'Google authentication failed');
     }
   };
+
+  // Admin area never touches the portal session.
+  if (isAdminMode) {
+    return <AdminApp />;
+  }
 
   // Wait for the real Supabase session before choosing gateway vs workspace —
   // no localStorage restore, so a stored object can never fake a login.

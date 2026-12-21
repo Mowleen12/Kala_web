@@ -3,6 +3,10 @@ import type { Session } from '@supabase/supabase-js';
 import { adminSupabase, isAdminSupabaseConfigured, adminSignOut } from '../lib/adminSupabase';
 import { AdminSignIn } from './AdminSignIn';
 import { AdminShell, AdminTab } from './AdminShell';
+import { ProfilesView } from './ProfilesView';
+import { OpportunitiesView } from './OpportunitiesView';
+import { ApplicationsView } from './ApplicationsView';
+import { AuditLogView } from './AuditLogView';
 
 export function AdminApp() {
   const [booting, setBooting] = useState(true);
@@ -42,9 +46,18 @@ export function AdminApp() {
       onSignOut={() => {
         adminSignOut();
       }}
-      renderView={(tab: AdminTab) => (
-        <div className="p-8 text-sm text-zinc-500">{tab} — coming next task</div>
-      )}
+      renderView={(tab: AdminTab) => {
+        switch (tab) {
+          case 'profiles':
+            return <ProfilesView />;
+          case 'opportunities':
+            return <OpportunitiesView />;
+          case 'applications':
+            return <ApplicationsView />;
+          case 'audit':
+            return <AuditLogView />;
+        }
+      }}
     />
   );
 }

@@ -61,6 +61,29 @@ The app will start on:
 
 - http://localhost:3000/
 
+## Admin area
+
+Visit `http://localhost:3000/?portal=admin` and sign in with an admin account
+(accounts live in a **separate** Supabase project, not the portal one).
+
+One-time setup:
+
+1. Create a second Supabase project (the admin project).
+2. Run `supabase/admin-schema.sql` in the admin project's SQL editor.
+3. Create the first admin account (Authentication → Add user → email/password, auto-confirm).
+4. Deploy the gateway to the admin project and set its portal secrets:
+
+   ```bash
+   supabase functions deploy portal-gateway --project-ref <ADMIN_REF>
+   supabase secrets set PORTAL_SUPABASE_URL=<portal url> PORTAL_SERVICE_ROLE_KEY=<portal service key> --project-ref <ADMIN_REF>
+   ```
+
+5. Fill `VITE_ADMIN_SUPABASE_URL` / `VITE_ADMIN_SUPABASE_ANON_KEY` in `.env`.
+
+The gateway (`supabase/functions/portal-gateway/`) is the only bridge to the
+portal database (service-role, fully audited in `admin_audit_log`); the portal
+project itself is never modified.
+
 ## Build
 
 ```bash
