@@ -9,3 +9,5 @@ coverage/
 .e2e/shots/
 .playwright-mcp/
 brag-output/
+
+supabase/.temp/
