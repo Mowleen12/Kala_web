@@ -89,7 +89,7 @@ export function ApplicationsView() {
     <div className="p-8">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-xl font-serif tracking-wide">Applications</h1>
+          <h1 className="text-xl font-extrabold tracking-tight">Applications</h1>
           <div className="text-xs text-zinc-500">{count} total</div>
         </div>
         <button
@@ -364,7 +364,7 @@ function ApplicationForm({
         onSubmit={submit}
         className="bg-white rounded-2xl p-6 w-full max-w-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="font-serif text-lg">{isCreate ? 'New application' : 'Edit application'}</h2>
+        <h2 className="font-extrabold text-lg tracking-tight">{isCreate ? 'New application' : 'Edit application'}</h2>
 
         {isCreate && (
           <>

@@ -91,7 +91,7 @@ export function OpportunitiesView() {
     <div className="p-8">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-xl font-serif tracking-wide">Opportunities</h1>
+          <h1 className="text-xl font-extrabold tracking-tight">Opportunities</h1>
           <div className="text-xs text-zinc-500">{count} total</div>
         </div>
         <button
@@ -355,7 +355,7 @@ function OpportunityForm({
         onSubmit={submit}
         className="bg-white rounded-2xl p-6 w-full max-w-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="font-serif text-lg">
+        <h2 className="font-extrabold text-lg tracking-tight">
           {isCreate ? 'New opportunity' : 'Edit opportunity'}
         </h2>
 

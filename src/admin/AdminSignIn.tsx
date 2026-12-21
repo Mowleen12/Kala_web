@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Lock } from 'lucide-react';
 import { adminSupabase } from '../lib/adminSupabase';
 import { authErrorMessage } from '../lib/supabase';
+import { KalaLogo } from '../components/KalaLogo';
 
 export function AdminSignIn({ onSuccess }: { onSuccess: () => void }) {
   const [email, setEmail] = useState('');
@@ -30,8 +30,7 @@ export function AdminSignIn({ onSuccess }: { onSuccess: () => void }) {
         className="w-full max-w-sm bg-white rounded-2xl border border-zinc-200 p-8 shadow-sm flex flex-col gap-4"
       >
         <div className="flex flex-col items-center gap-1 mb-2">
-          <Lock className="w-5 h-5 text-[#E45826]" />
-          <div className="text-2xl font-serif tracking-[0.3em]">KALĀ</div>
+          <KalaLogo starSize={30} textSize="text-3xl" />
           <div className="text-[10px] uppercase tracking-[0.35em] text-zinc-500">Admin</div>
         </div>
         <input

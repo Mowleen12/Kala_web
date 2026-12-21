@@ -54,7 +54,7 @@ export function ProfilesView() {
     <div className="p-8">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-xl font-serif tracking-wide">Profiles</h1>
+          <h1 className="text-xl font-extrabold tracking-tight">Profiles</h1>
           <div className="text-xs text-zinc-500">{count} total</div>
         </div>
         <button
@@ -249,7 +249,7 @@ function ProfileForm({
         onSubmit={submit}
         className="bg-white rounded-2xl p-6 w-full max-w-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="font-serif text-lg">{isCreate ? 'New profile' : 'Edit profile'}</h2>
+        <h2 className="font-extrabold text-lg tracking-tight">{isCreate ? 'New profile' : 'Edit profile'}</h2>
         {isCreate && (
           <>
             <Field label="Email">
@@ -347,7 +347,7 @@ export function ConfirmDelete({
   return (
     <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 px-4">
       <div className="bg-white rounded-2xl p-6 w-full max-w-md flex flex-col gap-4">
-        <h2 className="font-serif text-lg">{title}</h2>
+        <h2 className="font-extrabold text-lg tracking-tight">{title}</h2>
         <p className="text-sm text-zinc-600">{body}</p>
         <div className="flex justify-end gap-2">
           <button

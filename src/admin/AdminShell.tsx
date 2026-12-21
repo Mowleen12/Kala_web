@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Users, Megaphone, FileText, History, LogOut } from 'lucide-react';
+import { KalaLogo } from '../components/KalaLogo';
 
 export type AdminTab = 'profiles' | 'opportunities' | 'applications' | 'audit';
 
@@ -24,8 +25,8 @@ export function AdminShell({
     <div className="min-h-screen bg-[#FAF8F5] text-zinc-900 flex">
       <aside className="w-56 shrink-0 border-r border-zinc-200 bg-white flex flex-col">
         <div className="px-5 py-5 border-b border-zinc-100">
-          <div className="text-lg font-serif tracking-[0.3em]">KALĀ</div>
-          <div className="text-[10px] uppercase tracking-[0.3em] text-zinc-500">Admin</div>
+          <KalaLogo starSize={22} textSize="text-xl" />
+          <div className="text-[10px] uppercase tracking-[0.3em] text-zinc-500 mt-1">Admin</div>
         </div>
         <nav className="flex-1 p-3 flex flex-col gap-1">
           {TABS.map(({ id, label, icon: Icon }) => (

@@ -50,7 +50,7 @@ export function AuditLogView() {
   return (
     <div className="p-8">
       <div className="mb-6">
-        <h1 className="text-xl font-serif tracking-wide">Audit log</h1>
+        <h1 className="text-xl font-extrabold tracking-tight">Audit log</h1>
         <div className="text-xs text-zinc-500">{count} entries — every admin mutation</div>
       </div>
 
