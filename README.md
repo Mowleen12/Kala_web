@@ -63,7 +63,8 @@ The app will start on:
 
 ## Admin area
 
-Visit `http://localhost:3000/?portal=admin` and sign in with an admin account
+Visit `https://kalabyqh.vercel.app/admin` (locally: `http://localhost:3000/admin`,
+`?portal=admin` also works) and sign in with an admin account
 (accounts live in a **separate** Supabase project, not the portal one).
 
 One-time setup:

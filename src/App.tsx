@@ -172,11 +172,16 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
 
-  // Admin area (?portal=admin) runs its own auth against the separate admin
-  // database — it must not wait on (or share) the portal session.
-  const [isAdminMode] = useState(
-    () => new URLSearchParams(window.location.search).get('portal') === 'admin'
-  );
+  // Admin area (/admin or ?portal=admin) runs its own auth against the separate
+  // admin database — it must not wait on (or share) the portal session.
+  const [isAdminMode] = useState(() => {
+    const path = window.location.pathname;
+    return (
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
+      new URLSearchParams(window.location.search).get('portal') === 'admin'
+    );
+  });
 
   // Portal mode: can be overridden to 'judge' via direct link, QR scan, or button
   const [overridePortalMode, setOverridePortalMode] = useState<PortalMode | null>(null);
