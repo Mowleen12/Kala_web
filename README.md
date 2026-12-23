@@ -79,7 +79,41 @@ One-time setup:
    supabase secrets set PORTAL_SUPABASE_URL=<portal url> PORTAL_SERVICE_ROLE_KEY=<portal service key> --project-ref <ADMIN_REF>
    ```
 
-5. Fill `VITE_ADMIN_SUPABASE_URL` / `VITE_ADMIN_SUPABASE_ANON_KEY` in `.env`.
+5. Give your admin account a role (the gateway denies any account without one):
+
+   ```sql
+   insert into public.admin_members (user_id, email, role)
+   select id, email, 'admin' from auth.users where email = 'you@example.com'
+   on conflict (user_id) do update set role = excluded.role, email = excluded.email;
+   ```
+
+   Re-run `supabase/admin-schema.sql` first if you set the admin area up before
+   roles existed.
+6. Fill `VITE_ADMIN_SUPABASE_URL` / `VITE_ADMIN_SUPABASE_ANON_KEY` in `.env`.
+
+### Admin roles
+
+| Role | Can read | Can write |
+|---|---|---|
+| `admin` | all lists, dossier, jury scores, notes, audit log | profiles / opportunities / applications CRUD, review notes (create + delete) |
+| `reviewer` | profiles, opportunities, applications, dossier, jury scores, notes | application `status` + `rating`, add review notes |
+| `auditor` | everything read-only including the audit log | nothing |
+
+Jury data is read from the portal project's existing `judge_event_submissions`
+table. Internal review notes live in the admin project's `admin_review_notes`
+table (shown in the audit log as `review_notes`). No portal schema changes.
+
+Manual QA after deploying the gateway and seeding three accounts (admin /
+reviewer / auditor):
+
+- an account without an `admin_members` row sees "Your account has no admin role."
+- reviewer sees no Audit tab, no create/delete buttons, and can only save
+  application status/rating or add a note.
+- auditor sees every tab read-only; admin sees full controls.
+- opening an application Dossier loads its jury scores and notes.
+- refreshing keeps `?tab=…&q=…&filter=…&page=…`, and Back returns to the prior tab.
+- bulk shortlist/select/reject and close/reopen update rows and write one audit
+  row per record.
 
 The gateway (`supabase/functions/portal-gateway/`) is the only bridge to the
 portal database (service-role, fully audited in `admin_audit_log`); the portal
