@@ -20,6 +20,7 @@ import {
   type AdminSession,
 } from '../lib/adminGateway';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
+import { runBulk } from '../lib/adminBulk';
 import { ReviewDrawer } from './ReviewDrawer';
 import { ConfirmDelete, Field } from './ProfilesView';
 import {
@@ -119,11 +120,49 @@ export function ApplicationsView({
   const [editing, setEditing] = useState<ApplicationRow | 'new' | null>(null);
   const [reviewing, setReviewing] = useState<ApplicationRow | null>(null);
   const [deleting, setDeleting] = useState<ApplicationRow | null>(null);
+  const canCreate = canSession(session, 'applications', 'create');
   const canUpdate = canSession(session, 'applications', 'update');
   const canDelete = canSession(session, 'applications', 'delete');
   const [opportunities, setOpportunities] = useState<OpportunityOption[]>([]);
   const [allApps, setAllApps] = useState<ApplicationLite[]>([]);
   const [appTotal, setAppTotal] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [state.q, state.filter, state.page]);
+
+  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) rows.forEach((r) => next.delete(r.id));
+      else rows.forEach((r) => next.add(r.id));
+      return next;
+    });
+  };
+  const toggleRow = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const applyBulk = async (nextStatus: string) => {
+    setBulkBusy(true);
+    const res = await runBulk([...selected], (id) =>
+      gatewayUpdate('applications', id, { status: nextStatus })
+    );
+    setBulkBusy(false);
+    setSelected(new Set());
+    if (res.failed.length) setError(`${res.failed.length} updates failed: ${res.failed[0].error}`);
+    else setError(null);
+    load();
+    loadOverview();
+  };
 
   const load = useCallback(async () => {
     const filters = status ? { status } : undefined;
@@ -260,13 +299,15 @@ export function ApplicationsView({
         subtitle={`${formatWhole(total)} applications this cycle • ${formatWhole(shortlistedCount)} shortlisted • ${formatWhole(selectedCount)} selected`}
       >
         <HeaderChip icon={QrCode}>{juryPanelCount} active jury panels</HeaderChip>
-        <button
-          type="button"
-          onClick={() => setEditing('new')}
-          className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-[#EDE7DF] bg-white px-3.5 text-[12.5px] font-semibold text-[#3A3531] shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition-colors hover:border-[#D9521E] hover:text-[#D9521E]"
-        >
-          <Plus className="h-4 w-4 text-[#D9521E]" /> New application
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => setEditing('new')}
+            className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-[#EDE7DF] bg-white px-3.5 text-[12.5px] font-semibold text-[#3A3531] shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition-colors hover:border-[#D9521E] hover:text-[#D9521E]"
+          >
+            <Plus className="h-4 w-4 text-[#D9521E]" /> New application
+          </button>
+        )}
         <PrimaryButton icon={Download} onClick={exportSummary}>
           Export summary
         </PrimaryButton>
@@ -382,9 +423,60 @@ export function ApplicationsView({
           </div>
         )}
 
-        <Table minWidth={900}>
+        {canUpdate && selected.size > 0 && (
+          <div className="mx-6 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#EDE7DF] bg-[#FBF8F3] px-4 py-2.5">
+            <span className="mr-1 text-[11.5px] font-bold text-[#3A3531]">
+              {selected.size} selected
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => applyBulk('shortlisted')}
+              className="inline-flex h-8 items-center rounded-lg bg-[#D9521E] px-3 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#C44616] disabled:opacity-60"
+            >
+              Shortlist
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => applyBulk('selected')}
+              className="inline-flex h-8 items-center rounded-lg border border-[#EDE7DF] bg-white px-3 text-[11.5px] font-semibold text-[#3A3531] transition-colors hover:border-[#D9521E] hover:text-[#D9521E] disabled:opacity-60"
+            >
+              Select
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => applyBulk('rejected')}
+              className="inline-flex h-8 items-center rounded-lg border border-[#EDE7DF] bg-white px-3 text-[11.5px] font-semibold text-[#B91C1C] transition-colors hover:border-[#B91C1C] disabled:opacity-60"
+            >
+              Reject
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setSelected(new Set())}
+              className="inline-flex h-8 items-center rounded-lg px-2.5 text-[11.5px] font-semibold text-[#7A746D] transition-colors hover:text-[#3A3531] disabled:opacity-60"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        <Table minWidth={canUpdate ? 940 : 900}>
           <thead className="bg-[#FBF8F3]">
             <tr>
+              {canUpdate && (
+                <Th className="w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    aria-label="Select all applications on this page"
+                    className="h-4 w-4 accent-[#D9521E]"
+                  />
+                </Th>
+              )}
               <Th>Applicant</Th>
               <Th>Opportunity</Th>
               <Th>Jury Score</Th>
@@ -397,7 +489,23 @@ export function ApplicationsView({
             {rows.map((r) => {
               const meta = statusMeta(r.status);
               return (
-                <tr key={r.id} className="border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8]">
+                <tr
+                  key={r.id}
+                  className={`border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8] ${
+                    selected.has(r.id) ? 'bg-[#FDF8F4]' : ''
+                  }`}
+                >
+                  {canUpdate && (
+                    <Td>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(r.id)}
+                        onChange={() => toggleRow(r.id)}
+                        aria-label={`Select ${r.applicant_name}`}
+                        className="h-4 w-4 accent-[#D9521E]"
+                      />
+                    </Td>
+                  )}
                   <Td>
                     <span className="flex items-center gap-3">
                       <Avatar name={r.applicant_name} src={r.applicant_avatar} size={36} />
@@ -448,7 +556,9 @@ export function ApplicationsView({
                 </tr>
               );
             })}
-            {!rows.length && <EmptyRow colSpan={6}>No applications found.</EmptyRow>}
+            {!rows.length && (
+              <EmptyRow colSpan={6 + (canUpdate ? 1 : 0)}>No applications found.</EmptyRow>
+            )}
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">

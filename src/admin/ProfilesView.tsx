@@ -11,10 +11,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
+  canSession,
   gatewayList,
   gatewayCreate,
   gatewayUpdate,
   gatewayDelete,
+  type AdminSession,
 } from '../lib/adminGateway';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import {
@@ -133,13 +135,19 @@ function lastSixMonths() {
 export function ProfilesView({
   state,
   update,
+  session,
 }: {
   state: AdminListState;
   update: AdminListUpdate;
+  session: AdminSession;
 }) {
   const [rows, setRows] = useState<ProfileRow[]>([]);
   const [count, setCount] = useState(0);
   const { q: search, filter: role, page } = state;
+  const canCreate = canSession(session, 'profiles', 'create');
+  const canUpdate = canSession(session, 'profiles', 'update');
+  const canDelete = canSession(session, 'profiles', 'delete');
+  const hasActions = canUpdate || canDelete;
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProfileRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<ProfileRow | null>(null);
@@ -283,9 +291,11 @@ export function ProfilesView({
         subtitle={`${formatWhole(profileTotal)} total profiles • ${formatWhole(activeOppCount)} active opportunities • ${formatWhole(overview.appCount)} applications this cycle`}
       >
         <HeaderChip icon={CalendarDays}>{rangeLabel}</HeaderChip>
-        <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
-          New profile
-        </PrimaryButton>
+        {canCreate && (
+          <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
+            New profile
+          </PrimaryButton>
+        )}
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -518,7 +528,7 @@ export function ProfilesView({
               <Th>Discipline / Org</Th>
               <Th>ID</Th>
               <Th>Updated</Th>
-              <Th className="text-right">Actions</Th>
+              {hasActions && <Th className="text-right">Actions</Th>}
             </tr>
           </thead>
           <tbody>
@@ -540,17 +550,29 @@ export function ProfilesView({
                 <Td className="whitespace-nowrap text-[11.5px] text-[#6B655F]">
                   {formatShortDate(r.updated_at)}
                 </Td>
-                <Td className="whitespace-nowrap text-right">
-                  <RowAction icon={Pencil} onClick={() => setEditing(r)} className="mr-4">
-                    Edit
-                  </RowAction>
-                  <RowAction icon={Trash2} tone="red" onClick={() => setDeleting(r)}>
-                    Delete
-                  </RowAction>
-                </Td>
+                {hasActions && (
+                  <Td className="whitespace-nowrap text-right">
+                    {canUpdate && (
+                      <RowAction
+                        icon={Pencil}
+                        onClick={() => setEditing(r)}
+                        className={canDelete ? 'mr-4' : ''}
+                      >
+                        Edit
+                      </RowAction>
+                    )}
+                    {canDelete && (
+                      <RowAction icon={Trash2} tone="red" onClick={() => setDeleting(r)}>
+                        Delete
+                      </RowAction>
+                    )}
+                  </Td>
+                )}
               </tr>
             ))}
-            {!rows.length && <EmptyRow colSpan={6}>No profiles found.</EmptyRow>}
+            {!rows.length && (
+              <EmptyRow colSpan={5 + (hasActions ? 1 : 0)}>No profiles found.</EmptyRow>
+            )}
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">

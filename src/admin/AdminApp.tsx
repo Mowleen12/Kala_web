@@ -141,9 +141,9 @@ function SignedInAdmin({
   const renderView = (forcedTab: AdminTab) => {
     switch (forcedTab) {
       case 'profiles':
-        return <ProfilesView state={state} update={update} />;
+        return <ProfilesView state={state} update={update} session={session} />;
       case 'opportunities':
-        return <OpportunitiesView state={state} update={update} />;
+        return <OpportunitiesView state={state} update={update} session={session} />;
       case 'applications':
         return <ApplicationsView state={state} update={update} session={session} />;
       case 'audit':

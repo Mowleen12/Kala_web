@@ -9,7 +9,16 @@ import {
   Trash2,
   TrendingUp,
 } from 'lucide-react';
-import { gatewayList, gatewayGet, gatewayCreate, gatewayUpdate, gatewayDelete } from '../lib/adminGateway';
+import {
+  canSession,
+  gatewayList,
+  gatewayGet,
+  gatewayCreate,
+  gatewayUpdate,
+  gatewayDelete,
+  type AdminSession,
+} from '../lib/adminGateway';
+import { runBulk } from '../lib/adminBulk';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import { ConfirmDelete, Field } from './ProfilesView';
 import {
@@ -97,9 +106,11 @@ interface OrganiserOption {
 export function OpportunitiesView({
   state,
   update,
+  session,
 }: {
   state: AdminListState;
   update: AdminListUpdate;
+  session: AdminSession;
 }) {
   const [rows, setRows] = useState<OpportunityRow[]>([]);
   const [count, setCount] = useState(0);
@@ -110,6 +121,47 @@ export function OpportunitiesView({
   const [organisers, setOrganisers] = useState<OrganiserOption[]>([]);
   const [allOpps, setAllOpps] = useState<OpportunityRow[]>([]);
   const [totalOpps, setTotalOpps] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const canCreate = canSession(session, 'opportunities', 'create');
+  const canUpdate = canSession(session, 'opportunities', 'update');
+  const canDelete = canSession(session, 'opportunities', 'delete');
+  const hasActions = canUpdate || canDelete;
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [state.q, state.filter, state.page]);
+
+  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) rows.forEach((r) => next.delete(r.id));
+      else rows.forEach((r) => next.add(r.id));
+      return next;
+    });
+  };
+  const toggleRow = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const applyBulk = async (nextStatus: string) => {
+    setBulkBusy(true);
+    const res = await runBulk([...selected], (id) =>
+      gatewayUpdate('opportunities', id, { status: nextStatus })
+    );
+    setBulkBusy(false);
+    setSelected(new Set());
+    if (res.failed.length) setError(`${res.failed.length} updates failed: ${res.failed[0].error}`);
+    else setError(null);
+    load();
+    loadOverview();
+  };
 
   const load = useCallback(async () => {
     const filters = status ? { status } : undefined;
@@ -193,9 +245,11 @@ export function OpportunitiesView({
         subtitle={`${formatWhole(activeCount)} active calls • ${formatWhole(auditions)} auditions • ${formatWhole(residencies)} residencies`}
       >
         <HeaderChip icon={CalendarDays}>{cycleLabel}</HeaderChip>
-        <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
-          Publish call
-        </PrimaryButton>
+        {canCreate && (
+          <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
+            Publish call
+          </PrimaryButton>
+        )}
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -339,22 +393,81 @@ export function OpportunitiesView({
           </div>
         )}
 
-        <Table minWidth={860}>
+        {canUpdate && selected.size > 0 && (
+          <div className="mx-6 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#EDE7DF] bg-[#FBF8F3] px-4 py-2.5">
+            <span className="mr-1 text-[11.5px] font-bold text-[#3A3531]">
+              {selected.size} selected
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => applyBulk('closed')}
+              className="inline-flex h-8 items-center rounded-lg bg-[#D9521E] px-3 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#C44616] disabled:opacity-60"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => applyBulk('active')}
+              className="inline-flex h-8 items-center rounded-lg border border-[#EDE7DF] bg-white px-3 text-[11.5px] font-semibold text-[#3A3531] transition-colors hover:border-[#D9521E] hover:text-[#D9521E] disabled:opacity-60"
+            >
+              Reopen
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setSelected(new Set())}
+              className="inline-flex h-8 items-center rounded-lg px-2.5 text-[11.5px] font-semibold text-[#7A746D] transition-colors hover:text-[#3A3531] disabled:opacity-60"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        <Table minWidth={canUpdate ? 900 : 860}>
           <thead className="bg-[#FBF8F3]">
             <tr>
+              {canUpdate && (
+                <Th className="w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    aria-label="Select all opportunities on this page"
+                    className="h-4 w-4 accent-[#D9521E]"
+                  />
+                </Th>
+              )}
               <Th>Call Title &amp; Venue</Th>
               <Th>Type</Th>
               <Th>Applications</Th>
               <Th>Deadline</Th>
               <Th>Status</Th>
-              <Th className="text-right">Actions</Th>
+              {hasActions && <Th className="text-right">Actions</Th>}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => {
               const st = callStatus(r.deadline, r.status);
               return (
-                <tr key={r.id} className="border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8]">
+                <tr
+                  key={r.id}
+                  className={`border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8] ${
+                    selected.has(r.id) ? 'bg-[#FDF8F4]' : ''
+                  }`}
+                >
+                  {canUpdate && (
+                    <Td>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(r.id)}
+                        onChange={() => toggleRow(r.id)}
+                        aria-label={`Select ${r.title}`}
+                        className="h-4 w-4 accent-[#D9521E]"
+                      />
+                    </Td>
+                  )}
                   <Td>
                     <div className="flex items-center gap-2">
                       <span className="font-bold leading-snug text-[#1F1B18]">{r.title}</span>
@@ -374,21 +487,35 @@ export function OpportunitiesView({
                   <Td>
                     <Pill tone={st.tone}>{st.label}</Pill>
                   </Td>
-                  <Td className="whitespace-nowrap text-right">
-                    <RowAction icon={Eye} onClick={() => setEditing(r)} className="mr-4">
-                      Inspect
-                    </RowAction>
-                    <RowAction
-                      icon={Trash2}
-                      tone="red"
-                      title={`Delete ${r.title}`}
-                      onClick={() => setDeleting(r)}
-                    />
-                  </Td>
+                  {hasActions && (
+                    <Td className="whitespace-nowrap text-right">
+                      {canUpdate && (
+                        <RowAction
+                          icon={Eye}
+                          onClick={() => setEditing(r)}
+                          className={canDelete ? 'mr-4' : ''}
+                        >
+                          Inspect
+                        </RowAction>
+                      )}
+                      {canDelete && (
+                        <RowAction
+                          icon={Trash2}
+                          tone="red"
+                          title={`Delete ${r.title}`}
+                          onClick={() => setDeleting(r)}
+                        />
+                      )}
+                    </Td>
+                  )}
                 </tr>
               );
             })}
-            {!rows.length && <EmptyRow colSpan={6}>No opportunities found.</EmptyRow>}
+            {!rows.length && (
+              <EmptyRow colSpan={5 + (canUpdate ? 1 : 0) + (hasActions ? 1 : 0)}>
+                No opportunities found.
+              </EmptyRow>
+            )}
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">
