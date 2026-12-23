@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  CalendarDays,
   FileText,
   Megaphone,
   Pencil,
@@ -13,12 +12,21 @@ import {
 import {
   canSession,
   gatewayList,
+  gatewayListAll,
   gatewayCreate,
   gatewayUpdate,
   gatewayDelete,
   type AdminSession,
 } from '../lib/adminGateway';
+import {
+  buildBuckets,
+  countInBuckets,
+  formatPeriodLabel,
+  rangeToTimestamps,
+  resolveDateRange,
+} from '../lib/adminDates';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
+import { DateRangeControls } from './DateRangeControls';
 import {
   Avatar,
   BarChart,
@@ -26,7 +34,6 @@ import {
   CardHeader,
   Donut,
   EmptyRow,
-  HeaderChip,
   IconBadge,
   LegendDot,
   Meter,
@@ -41,7 +48,6 @@ import {
   Table,
   Td,
   Th,
-  formatMonthKey,
   formatShortDate,
   formatWhole,
 } from './ui';
@@ -120,18 +126,6 @@ const ACTION_LABEL: Record<string, string> = {
   delete: 'Deleted',
 };
 
-function lastSixMonths() {
-  const now = new Date();
-  return Array.from({ length: 6 }, (_, idx) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - (5 - idx), 1);
-    return {
-      key: formatMonthKey(date),
-      label: date.toLocaleDateString('en-US', { month: 'short' }),
-      date,
-    };
-  });
-}
-
 export function ProfilesView({
   state,
   update,
@@ -143,7 +137,11 @@ export function ProfilesView({
 }) {
   const [rows, setRows] = useState<ProfileRow[]>([]);
   const [count, setCount] = useState(0);
-  const { q: search, filter: role, page } = state;
+  const { q: search, filter: role, page, from, to } = state;
+  const range = resolveDateRange(from, to);
+  const rangeLabel = formatPeriodLabel(range);
+  const { dateFrom, dateTo } = rangeToTimestamps(range);
+  const [activeRole, setActiveRole] = useState<number | null>(null);
   const canCreate = canSession(session, 'profiles', 'create');
   const canUpdate = canSession(session, 'profiles', 'update');
   const canDelete = canSession(session, 'profiles', 'delete');
@@ -170,11 +168,12 @@ export function ProfilesView({
   }, [search, role, page]);
 
   const loadOverview = useCallback(async () => {
+    const opts = { dateFrom, dateTo };
     const [profilesRes, oppsRes, appsRes, auditRes] = await Promise.all([
-      gatewayList<ProfileRow>('profiles', { pageSize: 100 }),
-      gatewayList<OppLite>('opportunities', { pageSize: 100 }),
-      gatewayList<AppLite>('applications', { pageSize: 100 }),
-      gatewayList<AuditLite>('audit_log', { pageSize: 100 }),
+      gatewayListAll<ProfileRow>('profiles', opts),
+      gatewayListAll<OppLite>('opportunities', opts),
+      gatewayListAll<AppLite>('applications', opts),
+      gatewayListAll<AuditLite>('audit_log', opts),
     ]);
     setOverview({
       profiles: profilesRes.rows,
@@ -185,7 +184,7 @@ export function ProfilesView({
       appCount: appsRes.count,
       audit: auditRes.rows,
     });
-  }, []);
+  }, [dateFrom, dateTo]);
 
   useEffect(() => {
     const t = setTimeout(load, 300);
@@ -199,7 +198,7 @@ export function ProfilesView({
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
 
   const { profiles: allProfiles, opps, apps, audit } = overview;
-  const profileTotal = overview.profileCount || count;
+  const profileTotal = overview.profileCount;
   const artistCount = allProfiles.filter((p) => p.role === 'artist').length;
   const organiserCount = allProfiles.filter((p) => p.role === 'organiser').length;
   const activeOpps = opps.filter((o) => o.status === 'active');
@@ -216,47 +215,15 @@ export function ProfilesView({
   const ratedPct = apps.length ? Math.round((rated.length / apps.length) * 100) : 0;
   const juryPanels = new Set(rated.map((a) => a.opportunity_id)).size;
 
-  const month30 = Date.now() - 30 * 86_400_000;
-  const month60 = Date.now() - 60 * 86_400_000;
-  const profilesUpdatedRecently = allProfiles.filter(
-    (p) => new Date(p.updated_at).getTime() >= month30
-  ).length;
-  const profilesGrowth = profileTotal
-    ? Math.round((profilesUpdatedRecently / profileTotal) * 100)
-    : 0;
-  const appsRecent = apps.filter((a) => new Date(a.created_at).getTime() >= month30).length;
-  const appsPrev = apps.filter((a) => {
-    const t = new Date(a.created_at).getTime();
-    return t >= month60 && t < month30;
-  }).length;
-  const appsBadge = appsPrev
-    ? `${appsRecent >= appsPrev ? '+' : ''}${Math.round(((appsRecent - appsPrev) / appsPrev) * 100)}%`
-    : `${appsRecent} new`;
-
-  const months = lastSixMonths();
-  const appsByMonth = new Map<string, number>();
-  for (const a of apps) {
-    const key = formatMonthKey(new Date(a.created_at));
-    appsByMonth.set(key, (appsByMonth.get(key) ?? 0) + 1);
-  }
-  const profilesByMonth = new Map<string, number>();
-  for (const p of allProfiles) {
-    const key = formatMonthKey(new Date(p.updated_at));
-    profilesByMonth.set(key, (profilesByMonth.get(key) ?? 0) + 1);
-  }
-  const activityData = months.map((m) => ({
-    label: m.label,
-    value: appsByMonth.get(m.key) ?? 0,
+  const buckets = buildBuckets(range);
+  const appCounts = countInBuckets(apps.map((a) => a.created_at), buckets);
+  const profileCounts = countInBuckets(allProfiles.map((p) => p.updated_at), buckets);
+  const activityData = buckets.map((bucket, i) => ({
+    label: bucket.label,
+    value: appCounts[i],
+    hint: `${bucket.rangeLabel} · ${formatWhole(appCounts[i])} applications · ${formatWhole(profileCounts[i])} profiles updated`,
   }));
-  const activityLine = months.map((m) => profilesByMonth.get(m.key) ?? 0);
-  const rangeLabel = (() => {
-    const first = months[0].date;
-    const last = months[5].date;
-    if (first.getFullYear() === last.getFullYear()) {
-      return `${first.toLocaleDateString('en-US', { month: 'short' })} – ${last.toLocaleDateString('en-US', { month: 'short' })} ${last.getFullYear()}`;
-    }
-    return `${first.toLocaleDateString('en-US', { month: 'short' })} ${first.getFullYear()} – ${last.toLocaleDateString('en-US', { month: 'short' })} ${last.getFullYear()}`;
-  })();
+  const activityLine = profileCounts;
 
   const categoryCounts = new Map<string, number>();
   for (const o of opps) {
@@ -288,9 +255,8 @@ export function ProfilesView({
     <div>
       <PageHeader
         title="Admin Overview & Profiles"
-        subtitle={`${formatWhole(profileTotal)} total profiles • ${formatWhole(activeOppCount)} active opportunities • ${formatWhole(overview.appCount)} applications this cycle`}
+        subtitle={`${formatWhole(profileTotal)} profiles updated • ${formatWhole(activeOppCount)} active opportunities • ${formatWhole(overview.appCount)} applications submitted`}
       >
-        <HeaderChip icon={CalendarDays}>{rangeLabel}</HeaderChip>
         {canCreate && (
           <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
             New profile
@@ -298,12 +264,17 @@ export function ProfilesView({
         )}
       </PageHeader>
 
+      <DateRangeControls
+        range={range}
+        onChange={(next) => update({ from: next.from, to: next.to })}
+      />
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Total Profiles"
+          label="Profiles Updated"
           value={formatWhole(profileTotal)}
           icon={Users}
-          badge={`${profilesGrowth >= 0 ? '+' : ''}${profilesGrowth}% mo`}
+          badge={`${artistPct}% artists`}
           tone="orange"
           hint={`${artistCount} Artists • ${organiserCount} Organisers`}
         />
@@ -319,7 +290,7 @@ export function ProfilesView({
           label="Applications Submitted"
           value={formatWhole(overview.appCount)}
           icon={FileText}
-          badge={appsBadge}
+          badge={`${shortlisted + selected} advanced`}
           tone="orange"
           hint={`${shortlisted} Shortlisted • ${selected} Selected`}
         />
@@ -327,7 +298,7 @@ export function ProfilesView({
           label="Jury QR Evaluations"
           value={formatWhole(rated.length)}
           icon={QrCode}
-          badge={`${ratedPct}% done`}
+          badge={`${ratedPct}% rated`}
           tone="green"
           hint={`${juryPanels} active jury panels`}
         />
@@ -336,17 +307,17 @@ export function ProfilesView({
       <div className="mt-5 grid gap-5 xl:grid-cols-[1.85fr_1fr]">
         <Card>
           <CardHeader
-            title="Monthly Activity & Applications"
-            subtitle={`Submissions received vs. verified profile registrations (${rangeLabel})`}
+            title="Period Activity & Applications"
+            subtitle={`Submissions received vs. updated profiles (${rangeLabel})`}
             right={
               <div className="flex items-center gap-4 pt-1">
                 <LegendDot color="#D9521E">Applications</LegendDot>
-                <LegendDot color="#2B2724">New Profiles</LegendDot>
+                <LegendDot color="#2B2724">Profiles Updated</LegendDot>
               </div>
             }
           />
           <div className="px-4 pb-5 sm:px-6">
-            <BarChart data={activityData} line={activityLine} />
+            <BarChart data={activityData} line={activityLine} unit="applications" />
           </div>
         </Card>
 
@@ -359,27 +330,46 @@ export function ProfilesView({
             <div className="flex items-center gap-5">
               <Donut
                 segments={[
-                  { value: artistCount, color: '#D9521E' },
-                  { value: organiserCount, color: '#2B2724' },
+                  { value: artistCount, color: '#D9521E', label: 'Artists' },
+                  { value: organiserCount, color: '#2B2724', label: 'Organisers' },
                 ]}
                 center={formatWhole(profileTotal)}
                 centerSub="TOTAL"
+                activeIndex={activeRole}
+                onActiveChange={setActiveRole}
               />
-              <div className="min-w-0 flex-1 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#D9521E]" />
-                  <span className="text-[11.5px] text-[#57534E]">
-                    Artists{' '}
-                    <span className="font-semibold text-[#2A2622]">({artistPct}%)</span>
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#2B2724]" />
-                  <span className="text-[11.5px] text-[#57534E]">
-                    Organisers{' '}
-                    <span className="font-semibold text-[#2A2622]">({organiserPct}%)</span>
-                  </span>
-                </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                {[
+                  { label: 'Artists', color: '#D9521E', pct: artistPct, count: artistCount },
+                  {
+                    label: 'Organisers',
+                    color: '#2B2724',
+                    pct: organiserPct,
+                    count: organiserCount,
+                  },
+                ].map((s, i) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onMouseEnter={() => setActiveRole(i)}
+                    onFocus={() => setActiveRole(i)}
+                    onClick={() => setActiveRole(i)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-2 py-1.5 text-left text-[11.5px] text-[#57534E] transition-colors ${
+                      activeRole === i ? 'bg-[#FBF8F3]' : 'hover:bg-[#FBF8F3]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: s.color }}
+                      />
+                      {s.label}
+                    </span>
+                    <span className="font-semibold text-[#2A2622]">
+                      {s.count} ({s.pct}%)
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -486,9 +476,7 @@ export function ProfilesView({
       <Card className="mt-5 overflow-hidden">
         <CardHeader
           title="Profiles Directory"
-          subtitle={`Showing ${rows.length} of ${
-            search || role ? count : profileTotal
-          } total profiles`}
+          subtitle={`Showing ${rows.length} of ${formatWhole(count)} total profiles`}
           right={
             <>
               <SearchField

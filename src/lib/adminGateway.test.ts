@@ -90,6 +90,44 @@ test('buildInvokeBody maps list options to the gateway contract', () => {
   });
 });
 
+test('parse accepts valid date filters and rejects invalid timestamps', () => {
+  const ok = parseGatewayRequest({
+    entity: 'applications',
+    action: 'list',
+    dateFrom: '2026-12-01T00:00:00.000Z',
+    dateTo: '2026-12-31T23:59:59.999Z',
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.request.dateFrom, '2026-12-01T00:00:00.000Z');
+    assert.equal(ok.request.dateTo, '2026-12-31T23:59:59.999Z');
+  }
+  assert.equal(
+    parseGatewayRequest({ entity: 'applications', action: 'list', dateFrom: 'nope' }).ok,
+    false
+  );
+  const notes = parseGatewayRequest({
+    entity: 'review_notes',
+    action: 'list',
+    dateFrom: '2026-12-01T00:00:00.000Z',
+  });
+  assert.equal(notes.ok, true);
+  if (notes.ok) assert.equal(notes.request.dateFrom, undefined);
+});
+
+test('buildInvokeBody maps date filters for list requests', () => {
+  const body = buildInvokeBody('applications', 'list', {
+    dateFrom: '2026-12-01T00:00:00.000Z',
+    dateTo: '2026-12-31T23:59:59.999Z',
+  });
+  assert.deepEqual(body, {
+    entity: 'applications',
+    action: 'list',
+    dateFrom: '2026-12-01T00:00:00.000Z',
+    dateTo: '2026-12-31T23:59:59.999Z',
+  });
+});
+
 test('buildInvokeBody omits undefined option keys', () => {
   const body = buildInvokeBody('profiles', 'delete', { id: 'p1' });
   assert.deepEqual(body, { entity: 'profiles', action: 'delete', id: 'p1' });

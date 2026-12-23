@@ -12,8 +12,16 @@ import {
   UserCheck,
   type LucideIcon,
 } from 'lucide-react';
-import { gatewayList } from '../lib/adminGateway';
+import { gatewayList, gatewayListAll } from '../lib/adminGateway';
+import {
+  buildBuckets,
+  countInBuckets,
+  formatPeriodLabel,
+  rangeToTimestamps,
+  resolveDateRange,
+} from '../lib/adminDates';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
+import { DateRangeControls } from './DateRangeControls';
 import {
   BarChart,
   Card,
@@ -115,7 +123,10 @@ export function AuditLogView({
 }) {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [count, setCount] = useState(0);
-  const { q: search, filter: category, page } = state;
+  const { q: search, filter: category, page, from, to } = state;
+  const range = resolveDateRange(from, to);
+  const rangeLabel = formatPeriodLabel(range);
+  const { dateFrom, dateTo } = rangeToTimestamps(range);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [allAudit, setAllAudit] = useState<AuditRow[]>([]);
@@ -138,10 +149,13 @@ export function AuditLogView({
   }, [search, category, page]);
 
   const loadOverview = useCallback(async () => {
-    const { rows, count } = await gatewayList<AuditRow>('audit_log', { pageSize: 100 });
+    const { rows, count } = await gatewayListAll<AuditRow>('audit_log', {
+      dateFrom,
+      dateTo,
+    });
     setAllAudit(rows);
     setAuditTotal(count);
-  }, []);
+  }, [dateFrom, dateTo]);
 
   useEffect(() => {
     const t = setTimeout(load, search ? 300 : 0);
@@ -156,9 +170,6 @@ export function AuditLogView({
 
   const now = Date.now();
   const day = 86_400_000;
-  const events30d = allAudit.filter(
-    (r) => new Date(r.created_at).getTime() >= now - 30 * day
-  ).length;
   const verificationEvents = allAudit.filter((r) => r.entity === 'profiles');
   const verifiedPct = verificationEvents.length
     ? Math.round(
@@ -168,26 +179,16 @@ export function AuditLogView({
   const qrEvents = allAudit.filter((r) => r.entity === 'opportunities');
   const qrRecent = qrEvents.filter((r) => new Date(r.created_at).getTime() >= now - 30 * day).length;
   const policyFlags = allAudit.filter(
-    (r) => !['profiles', 'opportunities', 'applications'].includes(r.entity)
+    (r) => !['profiles', 'opportunities', 'applications', 'review_notes'].includes(r.entity)
   ).length;
 
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
-    date.setDate(date.getDate() - (6 - i));
-    const next = new Date(date);
-    next.setDate(date.getDate() + 1);
-    const dayStart = date.getTime();
-    const dayEnd = next.getTime();
-    return {
-      label: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      value: allAudit.filter((r) => {
-        const t = new Date(r.created_at).getTime();
-        return t >= dayStart && t < dayEnd;
-      }).length,
-    };
-  });
-  const weekTotal = days.reduce((sum, d) => sum + d.value, 0);
+  const buckets = buildBuckets(range);
+  const bucketCounts = countInBuckets(allAudit.map((r) => r.created_at), buckets);
+  const days = buckets.map((bucket, i) => ({
+    label: bucket.label,
+    value: bucketCounts[i],
+    hint: `${bucket.rangeLabel} · ${formatWhole(bucketCounts[i])} events`,
+  }));
 
   function downloadLog() {
     const header = ['When', 'Admin', 'Entity', 'Action', 'Entity ID', 'Detail'];
@@ -216,7 +217,7 @@ export function AuditLogView({
     <div>
       <PageHeader
         title="Admin Audit Log"
-        subtitle={`${formatWhole(auditTotal || count)} recorded events • Immutable portal trail`}
+        subtitle={`${formatWhole(auditTotal)} recorded events in period • Immutable portal trail`}
       >
         <HeaderChip icon={ShieldCheck}>{policyFlags} policy flags</HeaderChip>
         <PrimaryButton icon={Download} onClick={downloadLog}>
@@ -224,12 +225,17 @@ export function AuditLogView({
         </PrimaryButton>
       </PageHeader>
 
+      <DateRangeControls
+        range={range}
+        onChange={(next) => update({ from: next.from, to: next.to })}
+      />
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Events (30d)"
-          value={formatWhole(events30d)}
+          label="Events in Period"
+          value={formatWhole(auditTotal)}
           icon={History}
-          badge="LIVE"
+          badge="IN PERIOD"
           tone="neutral"
           hint="Administrative actions"
         />
@@ -242,10 +248,10 @@ export function AuditLogView({
           hint="Profile & identity checks"
         />
         <StatCard
-          label="Jury QR Issued"
+          label="Jury QR Events"
           value={formatWhole(qrEvents.length)}
           icon={QrCode}
-          badge={`${qrRecent} active`}
+          badge={`${qrRecent} last 30d`}
           tone="orange"
           hint="Scoped to audit panels"
         />
@@ -261,19 +267,19 @@ export function AuditLogView({
 
       <Card className="mt-5">
         <CardHeader
-          title="Daily Audit Activity (Last 7 Days)"
+          title={`Audit Activity (${rangeLabel})`}
           subtitle="Administrative actions logged across Artist and Organiser portals"
-          right={<Pill tone="neutral">{weekTotal} EVENTS</Pill>}
+          right={<Pill tone="neutral">{formatWhole(auditTotal)} EVENTS</Pill>}
         />
         <div className="px-4 pb-5 sm:px-6">
-          <BarChart data={days} highlightLast />
+          <BarChart data={days} unit="events" />
         </div>
       </Card>
 
       <Card className="mt-5 overflow-hidden">
         <CardHeader
           title="System Audit Trail"
-          subtitle={`Showing ${rows.length} of ${formatWhole(search || category ? count : auditTotal || count)} events`}
+          subtitle={`Showing ${rows.length} of ${formatWhole(count)} events`}
           right={
             <>
               <SearchField
@@ -295,6 +301,7 @@ export function AuditLogView({
                 <option value="profiles">profiles</option>
                 <option value="opportunities">opportunities</option>
                 <option value="applications">applications</option>
+                <option value="review_notes">review_notes</option>
               </SelectField>
             </>
           }

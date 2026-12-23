@@ -1,3 +1,5 @@
+import { isValidRange, parseIsoDate } from './adminDates';
+
 export type AdminTab = 'profiles' | 'opportunities' | 'applications' | 'audit';
 
 export interface AdminListState {
@@ -5,6 +7,8 @@ export interface AdminListState {
   q: string;
   filter: string;
   page: number;
+  from: string;
+  to: string;
 }
 
 export type AdminListUpdate = (
@@ -19,11 +23,17 @@ export function parseAdminUrl(search: string): AdminListState {
   const rawTab = params.get('tab');
   const tab = TABS.includes(rawTab as AdminTab) ? (rawTab as AdminTab) : 'profiles';
   const rawPage = Number.parseInt(params.get('page') ?? '', 10);
+  const rawFrom = params.get('from') ?? '';
+  const rawTo = params.get('to') ?? '';
+  const hasValidRange =
+    Boolean(parseIsoDate(rawFrom) && parseIsoDate(rawTo)) && isValidRange(rawFrom, rawTo);
   return {
     tab,
     q: params.get('q') ?? '',
     filter: params.get('filter') ?? '',
     page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1,
+    from: hasValidRange ? rawFrom : '',
+    to: hasValidRange ? rawTo : '',
   };
 }
 
@@ -33,6 +43,10 @@ export function buildAdminSearch(state: AdminListState): string {
   if (state.q) params.set('q', state.q);
   if (state.filter) params.set('filter', state.filter);
   if (state.page > 1) params.set('page', String(state.page));
+  if (state.from && state.to) {
+    params.set('from', state.from);
+    params.set('to', state.to);
+  }
   const query = params.toString();
   return query ? `?${query}` : '';
 }

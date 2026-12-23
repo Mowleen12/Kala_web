@@ -467,6 +467,7 @@ function niceScale(maxValue: number) {
 export interface ChartPoint {
   label: string;
   value: number;
+  hint?: string;
 }
 
 export function BarChart({
@@ -475,13 +476,18 @@ export function BarChart({
   highlightLast = false,
   height = 210,
   showValues = true,
+  unit = '',
 }: {
   data: ChartPoint[];
   line?: number[];
   highlightLast?: boolean;
   height?: number;
   showValues?: boolean;
+  unit?: string;
 }) {
+  const [active, setActive] = React.useState<number | null>(null);
+  const activeIndex = active !== null && active < data.length ? active : null;
+  const activePoint = activeIndex !== null ? data[activeIndex] : null;
   const W = 600;
   const H = height;
   const pad = { l: 34, r: 10, t: 22, b: 28 };
@@ -497,103 +503,162 @@ export function BarChart({
   const y = (v: number) => pad.t + plotH * (1 - v / max);
   const slot = plotW / Math.max(1, data.length);
   const barW = Math.min(38, slot * 0.5);
+  const labelStep = data.length > 16 ? Math.ceil(data.length / 8) : 1;
   const linePoints = line?.map((v, i) => ({
     x: pad.l + slot * (i + 0.5),
     y: y(v),
   }));
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full overflow-visible">
-      {ticks.map((t) => (
-        <g key={t}>
-          <line
-            x1={pad.l}
-            x2={W - pad.r}
-            y1={y(t)}
-            y2={y(t)}
-            stroke={CHART_COLORS.grid}
-            strokeWidth={1}
-            strokeDasharray={t === 0 ? undefined : '3 4'}
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full overflow-visible">
+        {activeIndex !== null && (
+          <rect
+            x={pad.l + slot * activeIndex + 1}
+            y={pad.t - 6}
+            width={Math.max(2, slot - 2)}
+            height={plotH + 12}
+            rx={10}
+            fill="#FBF8F3"
           />
-          <text x={pad.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill="#A39C94">
-            {t}
-          </text>
-        </g>
-      ))}
-      {data.map((d, i) => {
-        const cx = pad.l + slot * (i + 0.5);
-        const highlighted = highlightLast && i === data.length - 1;
-        const h = Math.max(0, (plotH * d.value) / max);
-        const barY = pad.t + plotH - h;
-        return (
-          <g key={`${d.label}-${i}`}>
-            <rect
-              x={cx - barW / 2}
-              y={barY}
-              width={barW}
-              height={d.value > 0 ? Math.max(h, 4) : 0}
-              rx={7}
-              fill={highlighted ? CHART_COLORS.orange : CHART_COLORS.orangeSoft}
+        )}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line
+              x1={pad.l}
+              x2={W - pad.r}
+              y1={y(t)}
+              y2={y(t)}
+              stroke={CHART_COLORS.grid}
+              strokeWidth={1}
+              strokeDasharray={t === 0 ? undefined : '3 4'}
             />
-            {showValues && (
-              <text
-                x={cx}
-                y={barY - 7}
-                textAnchor="middle"
-                fontSize={10.5}
-                fontWeight={600}
-                fill={highlighted ? '#1F1B18' : '#8A847D'}
-              >
-                {d.value}
-              </text>
-            )}
-            <text
-              x={cx}
-              y={H - 8}
-              textAnchor="middle"
-              fontSize={10.5}
-              fontWeight={highlighted ? 700 : 500}
-              fill={highlighted ? '#1F1B18' : '#8A847D'}
-            >
-              {d.label}
+            <text x={pad.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill="#A39C94">
+              {t}
             </text>
           </g>
-        );
-      })}
-      {linePoints && linePoints.length > 1 && (
-        <>
-          <polyline
-            points={linePoints.map((p) => `${p.x},${p.y}`).join(' ')}
-            fill="none"
-            stroke={CHART_COLORS.ink}
-            strokeWidth={1.6}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {linePoints.map((p, i) => (
-            <circle
-              key={i}
-              cx={p.x}
-              cy={p.y}
-              r={3}
-              fill="#FFFFFF"
+        ))}
+        {data.map((d, i) => {
+          const cx = pad.l + slot * (i + 0.5);
+          const isActive = i === activeIndex;
+          const highlighted = (highlightLast && i === data.length - 1) || isActive;
+          const h = Math.max(0, (plotH * d.value) / max);
+          const barY = pad.t + plotH - h;
+          const dimmed = activeIndex !== null && !isActive;
+          return (
+            <g
+              key={`${d.label}-${i}`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${d.label}: ${d.value}${unit ? ` ${unit}` : ''}${d.hint ? `. ${d.hint}` : ''}`}
+              onMouseEnter={() => setActive(i)}
+              onFocus={() => setActive(i)}
+              onClick={() => setActive(i)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActive(i);
+                }
+              }}
+              className="cursor-pointer outline-none"
+            >
+              <rect
+                x={pad.l + slot * i}
+                y={pad.t}
+                width={slot}
+                height={plotH}
+                fill="transparent"
+              />
+              <rect
+                x={cx - barW / 2}
+                y={barY}
+                width={barW}
+                height={d.value > 0 ? Math.max(h, 4) : 0}
+                rx={7}
+                fill={highlighted ? CHART_COLORS.orange : CHART_COLORS.orangeSoft}
+                opacity={dimmed ? 0.55 : 1}
+              />
+              {showValues && (data.length <= 16 || isActive) && (
+                <text
+                  x={cx}
+                  y={barY - 7}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fontWeight={600}
+                  fill={highlighted ? '#1F1B18' : '#8A847D'}
+                >
+                  {d.value}
+                </text>
+              )}
+              {(isActive || i === 0 || i === data.length - 1 || i % labelStep === 0) && (
+                <text
+                  x={cx}
+                  y={H - 8}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fontWeight={highlighted ? 700 : 500}
+                  fill={highlighted ? '#1F1B18' : '#8A847D'}
+                >
+                  {d.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {linePoints && linePoints.length > 1 && (
+          <>
+            <polyline
+              points={linePoints.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="none"
               stroke={CHART_COLORS.ink}
-              strokeWidth={1.8}
+              strokeWidth={1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-          ))}
-        </>
-      )}
-    </svg>
+            {linePoints.map((p, i) => (
+              <circle
+                key={i}
+                cx={p.x}
+                cy={p.y}
+                r={3}
+                fill="#FFFFFF"
+                stroke={CHART_COLORS.ink}
+                strokeWidth={1.8}
+              />
+            ))}
+          </>
+        )}
+      </svg>
+      <div
+        aria-live="polite"
+        className="mt-3 min-h-[38px] rounded-[12px] bg-[#FBF8F3] px-3.5 py-2.5 text-[11.5px] leading-snug text-[#57534E]"
+      >
+        {activePoint ? (
+          <>
+            <span className="font-bold text-[#2A2622]">{activePoint.label}</span>
+            {' · '}
+            {activePoint.hint ?? `${formatWhole(activePoint.value)}${unit ? ` ${unit}` : ''}`}
+          </>
+        ) : (
+          <span className="text-[#A39C94]">Hover, focus, or tap a bar to inspect the period.</span>
+        )}
+      </div>
+    </div>
   );
 }
 
 export function LineChart({
   data,
   height = 190,
+  unit = '',
 }: {
   data: ChartPoint[];
   height?: number;
+  unit?: string;
 }) {
+  const [active, setActive] = React.useState<number | null>(null);
+  const activeIndex = active !== null && active < data.length ? active : null;
+  const activePoint = activeIndex !== null ? data[activeIndex] : null;
   const W = 600;
   const H = height;
   const pad = { l: 34, r: 14, t: 24, b: 28 };
@@ -604,6 +669,7 @@ export function LineChart({
   const ticks = [0, 1, 2, 3, 4].map((i) => i * step);
   const y = (v: number) => pad.t + plotH * (1 - v / max);
   const slot = plotW / Math.max(1, data.length);
+  const labelStep = data.length > 16 ? Math.ceil(data.length / 8) : 1;
   const points = data.map((d, i) => ({
     x: pad.l + slot * (i + 0.5),
     y: y(d.value),
@@ -612,45 +678,133 @@ export function LineChart({
   }));
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full overflow-visible">
-      {ticks.map((t) => (
-        <g key={t}>
-          <line
-            x1={pad.l}
-            x2={W - pad.r}
-            y1={y(t)}
-            y2={y(t)}
-            stroke={CHART_COLORS.grid}
-            strokeWidth={1}
-            strokeDasharray={t === 0 ? undefined : '3 4'}
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full overflow-visible">
+        {activeIndex !== null && (
+          <rect
+            x={pad.l + slot * activeIndex + 1}
+            y={pad.t - 6}
+            width={Math.max(2, slot - 2)}
+            height={plotH + 12}
+            rx={10}
+            fill="#FBF8F3"
           />
-          <text x={pad.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill="#A39C94">
-            {t}
-          </text>
-        </g>
-      ))}
-      {points.length > 1 && (
-        <polyline
-          points={points.map((p) => `${p.x},${p.y}`).join(' ')}
-          fill="none"
-          stroke={CHART_COLORS.orange}
-          strokeWidth={1.8}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-      {points.map((p, i) => (
-        <g key={`${p.label}-${i}`}>
-          <circle cx={p.x} cy={p.y} r={3.2} fill="#FFFFFF" stroke={CHART_COLORS.orange} strokeWidth={1.8} />
-          <text x={p.x} y={p.y - 9} textAnchor="middle" fontSize={10.5} fontWeight={600} fill="#57534E">
-            {p.value}
-          </text>
-          <text x={p.x} y={H - 8} textAnchor="middle" fontSize={10.5} fill="#8A847D">
-            {p.label}
-          </text>
-        </g>
-      ))}
-    </svg>
+        )}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line
+              x1={pad.l}
+              x2={W - pad.r}
+              y1={y(t)}
+              y2={y(t)}
+              stroke={CHART_COLORS.grid}
+              strokeWidth={1}
+              strokeDasharray={t === 0 ? undefined : '3 4'}
+            />
+            <text x={pad.l - 8} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill="#A39C94">
+              {t}
+            </text>
+          </g>
+        ))}
+        {points.length > 1 && (
+          <polyline
+            points={points.map((p) => `${p.x},${p.y}`).join(' ')}
+            fill="none"
+            stroke={CHART_COLORS.orange}
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {points.map((p, i) => {
+          const isActive = i === activeIndex;
+          const point = data[i];
+          return (
+            <g
+              key={`${p.label}-${i}`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${p.label}: ${p.value}${unit ? ` ${unit}` : ''}${point.hint ? `. ${point.hint}` : ''}`}
+              onMouseEnter={() => setActive(i)}
+              onFocus={() => setActive(i)}
+              onClick={() => setActive(i)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActive(i);
+                }
+              }}
+              className="cursor-pointer outline-none"
+            >
+              <rect
+                x={pad.l + slot * i}
+                y={pad.t}
+                width={slot}
+                height={plotH}
+                fill="transparent"
+              />
+              {isActive && (
+                <line
+                  x1={p.x}
+                  x2={p.x}
+                  y1={pad.t}
+                  y2={H - pad.b}
+                  stroke="#E4DCD2"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              )}
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={isActive ? 4.6 : 3.2}
+                fill="#FFFFFF"
+                stroke={CHART_COLORS.orange}
+                strokeWidth={isActive ? 2.4 : 1.8}
+              />
+              {(data.length <= 16 || isActive) && (
+                <text
+                  x={p.x}
+                  y={p.y - 9}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fontWeight={isActive ? 700 : 600}
+                  fill={isActive ? '#1F1B18' : '#57534E'}
+                >
+                  {p.value}
+                </text>
+              )}
+              {(isActive || i === 0 || i === data.length - 1 || i % labelStep === 0) && (
+                <text
+                  x={p.x}
+                  y={H - 8}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fontWeight={isActive ? 700 : 400}
+                  fill={isActive ? '#1F1B18' : '#8A847D'}
+                >
+                  {p.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      <div
+        aria-live="polite"
+        className="mt-3 min-h-[38px] rounded-[12px] bg-[#FBF8F3] px-3.5 py-2.5 text-[11.5px] leading-snug text-[#57534E]"
+      >
+        {activePoint ? (
+          <>
+            <span className="font-bold text-[#2A2622]">{activePoint.label}</span>
+            {' · '}
+            {activePoint.hint ?? `${formatWhole(activePoint.value)}${unit ? ` ${unit}` : ''}`}
+          </>
+        ) : (
+          <span className="text-[#A39C94]">Hover, focus, or tap a point to inspect the bucket.</span>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -660,42 +814,103 @@ export function Donut({
   thickness = 16,
   center,
   centerSub,
+  activeIndex,
+  onActiveChange,
 }: {
-  segments: { value: number; color: string }[];
+  segments: { value: number; color: string; label?: string }[];
   size?: number;
   thickness?: number;
   center: React.ReactNode;
   centerSub?: string;
+  activeIndex?: number | null;
+  onActiveChange?: (index: number | null) => void;
 }) {
+  const [internalActive, setInternalActive] = React.useState<number | null>(null);
+  const active = activeIndex !== undefined ? activeIndex : internalActive;
+  const setActive = (index: number | null) => {
+    if (activeIndex === undefined) setInternalActive(index);
+    onActiveChange?.(index);
+  };
   const total = segments.reduce((sum, s) => sum + s.value, 0);
+  const radius = Math.max(1, (size - thickness) / 2);
+  const circumference = 2 * Math.PI * radius;
+  const centerPoint = size / 2;
+  const activeSegment = active !== null ? segments[active] : undefined;
+  const shownCenter = activeSegment?.label ? formatWhole(activeSegment.value) : center;
+  const shownSub = activeSegment?.label ? activeSegment.label.toUpperCase() : centerSub;
+
   let cursor = 0;
-  const stops: string[] = [];
-  if (total > 0) {
-    for (const s of segments) {
-      if (s.value <= 0) continue;
-      const start = (cursor / total) * 100;
-      cursor += s.value;
-      const end = (cursor / total) * 100;
-      stops.push(`${s.color} ${start}% ${end}%`);
-    }
-  }
-  const background = stops.length ? `conic-gradient(${stops.join(', ')})` : '#EFEBE6';
+  const arcs = segments.map((s, i) => {
+    const fraction = total > 0 ? s.value / total : 0;
+    const startAngle = total > 0 ? (cursor / total) * 360 - 90 : -90;
+    cursor += s.value;
+    return { ...s, index: i, fraction, startAngle };
+  });
+
   return (
-    <div
-      className="relative shrink-0 rounded-full"
-      style={{ width: size, height: size, background }}
-    >
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className="overflow-visible"
+        role="group"
+        aria-label={segments
+          .filter((s) => s.label)
+          .map((s) => `${s.label}: ${s.value}`)
+          .join(', ')}
+      >
+        <circle
+          cx={centerPoint}
+          cy={centerPoint}
+          r={radius}
+          fill="none"
+          stroke="#EFEBE6"
+          strokeWidth={thickness}
+        />
+        {arcs.map((arc) => {
+          if (arc.fraction <= 0) return null;
+          const isActive = active === arc.index;
+          const length = arc.fraction * circumference;
+          return (
+            <circle
+              key={arc.index}
+              cx={centerPoint}
+              cy={centerPoint}
+              r={radius}
+              fill="none"
+              stroke={arc.color}
+              strokeWidth={isActive ? thickness + 3 : thickness}
+              strokeDasharray={`${length} ${Math.max(0, circumference - length)}`}
+              transform={`rotate(${arc.startAngle} ${centerPoint} ${centerPoint})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${arc.label ?? `Segment ${arc.index + 1}`}: ${arc.value}`}
+              onMouseEnter={() => setActive(arc.index)}
+              onFocus={() => setActive(arc.index)}
+              onClick={() => setActive(arc.index)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActive(arc.index);
+                }
+              }}
+              style={{ cursor: 'pointer', outline: 'none' }}
+            />
+          );
+        })}
+      </svg>
       <div
-        className="absolute grid place-items-center rounded-full bg-white text-center"
+        className="pointer-events-none absolute grid place-items-center rounded-full text-center"
         style={{ inset: thickness }}
       >
         <div>
           <div className="text-[21px] font-extrabold leading-none tracking-tight text-[#1F1B18]">
-            {center}
+            {shownCenter}
           </div>
-          {centerSub && (
+          {shownSub && (
             <div className="mt-1 text-[8.5px] font-bold uppercase tracking-[0.14em] text-[#8A847D]">
-              {centerSub}
+              {shownSub}
             </div>
           )}
         </div>

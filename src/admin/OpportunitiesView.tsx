@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  CalendarDays,
   Eye,
   Megaphone,
   Plus,
@@ -12,6 +11,7 @@ import {
 import {
   canSession,
   gatewayList,
+  gatewayListAll,
   gatewayGet,
   gatewayCreate,
   gatewayUpdate,
@@ -19,14 +19,15 @@ import {
   type AdminSession,
 } from '../lib/adminGateway';
 import { runBulk } from '../lib/adminBulk';
+import { formatPeriodLabel, rangeToTimestamps, resolveDateRange } from '../lib/adminDates';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import { ConfirmDelete, Field } from './ProfilesView';
+import { DateRangeControls } from './DateRangeControls';
 import {
   Card,
   CardHeader,
   Donut,
   EmptyRow,
-  HeaderChip,
   Meter,
   PageHeader,
   Pagination,
@@ -114,13 +115,17 @@ export function OpportunitiesView({
 }) {
   const [rows, setRows] = useState<OpportunityRow[]>([]);
   const [count, setCount] = useState(0);
-  const { q: search, filter: status, page } = state;
+  const { q: search, filter: status, page, from, to } = state;
+  const range = resolveDateRange(from, to);
+  const rangeLabel = formatPeriodLabel(range);
+  const { dateFrom, dateTo } = rangeToTimestamps(range);
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
+  const [activeStatus, setActiveStatus] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<OpportunityRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<OpportunityRow | null>(null);
   const [organisers, setOrganisers] = useState<OrganiserOption[]>([]);
   const [allOpps, setAllOpps] = useState<OpportunityRow[]>([]);
-  const [totalOpps, setTotalOpps] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const canCreate = canSession(session, 'opportunities', 'create');
@@ -180,12 +185,12 @@ export function OpportunitiesView({
   }, [search, status, page]);
 
   const loadOverview = useCallback(async () => {
-    const { rows, count } = await gatewayList<OpportunityRow>('opportunities', {
-      pageSize: 100,
+    const { rows } = await gatewayListAll<OpportunityRow>('opportunities', {
+      dateFrom,
+      dateTo,
     });
     setAllOpps(rows);
-    setTotalOpps(count);
-  }, []);
+  }, [dateFrom, dateTo]);
 
   useEffect(() => {
     const t = setTimeout(load, 300);
@@ -224,19 +229,18 @@ export function OpportunitiesView({
   const reviewCount = activeCalls.filter((o) => o.deadline && !o.call_type).length;
   const activeTotal = Math.max(1, activeCount);
   const verificationSegments = [
-    { value: verifiedCount, color: '#D9521E' },
-    { value: reviewCount, color: '#2B2724' },
-    { value: pendingCount, color: '#D9D2C9' },
+    { value: verifiedCount, color: '#D9521E', label: 'Verified' },
+    { value: reviewCount, color: '#2B2724', label: 'In Review' },
+    { value: pendingCount, color: '#D9D2C9', label: 'Pending QR' },
   ];
   const totalApplicants = allOpps.reduce((sum, o) => sum + (o.applicant_count ?? 0), 0);
   const avgApps = allOpps.length ? Math.round(totalApplicants / allOpps.length) : 0;
   const topCalls = [...allOpps]
     .sort((a, b) => (b.applicant_count ?? 0) - (a.applicant_count ?? 0))
     .slice(0, 5);
+  const selectedCall = topCalls.find((o) => o.id === selectedCallId) ?? null;
   const maxCallApps = Math.max(1, topCalls[0]?.applicant_count ?? 1);
   const barColors = ['#D9521E', '#D9521E', '#2B2724', '#2B2724', '#CFC7BD'];
-  const now = new Date();
-  const cycleLabel = `Cycle Q${Math.floor(now.getMonth() / 3) + 1} ${now.getFullYear()}`;
 
   return (
     <div>
@@ -244,13 +248,17 @@ export function OpportunitiesView({
         title="Opportunities & Production Calls"
         subtitle={`${formatWhole(activeCount)} active calls • ${formatWhole(auditions)} auditions • ${formatWhole(residencies)} residencies`}
       >
-        <HeaderChip icon={CalendarDays}>{cycleLabel}</HeaderChip>
         {canCreate && (
           <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
             Publish call
           </PrimaryButton>
         )}
       </PageHeader>
+
+      <DateRangeControls
+        range={range}
+        onChange={(next) => update({ from: next.from, to: next.to })}
+      />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -291,14 +299,25 @@ export function OpportunitiesView({
         <Card>
           <CardHeader
             title="Submissions by Production Call"
-            subtitle="Top 5 active calls ranked by verified artist applications"
+            subtitle={`Top 5 calls ranked by verified artist applications (${rangeLabel})`}
             right={<Pill tone="neutral">{formatWhole(totalApplicants)} TOTAL</Pill>}
           />
-          <div className="space-y-4 px-6 pb-6">
+          <div className="space-y-2 px-4 pb-5 sm:px-6">
             {topCalls.map((o, i) => {
               const pct = Math.round(((o.applicant_count ?? 0) / maxCallApps) * 100);
+              const isActive = selectedCallId === o.id;
               return (
-                <div key={o.id}>
+                <button
+                  key={o.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onMouseEnter={() => setSelectedCallId(o.id)}
+                  onFocus={() => setSelectedCallId(o.id)}
+                  onClick={() => setSelectedCallId(o.id)}
+                  className={`block w-full rounded-[14px] px-2 py-2 text-left transition-colors ${
+                    isActive ? 'bg-[#FDF4EE]' : 'hover:bg-[#FBF8F3]'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-3">
                     <span className="truncate text-[12.5px] font-bold text-[#2A2622]">{o.title}</span>
                     <span className="shrink-0 text-[11.5px] font-semibold text-[#57534E]">
@@ -306,12 +325,32 @@ export function OpportunitiesView({
                     </span>
                   </div>
                   <Meter value={pct} color={barColors[i] ?? '#D9D2C9'} className="mt-2" />
-                </div>
+                </button>
               );
             })}
             {!topCalls.length && (
               <p className="text-[12px] text-[#A39C94]">No production calls yet.</p>
             )}
+            <div
+              aria-live="polite"
+              className="mt-2 min-h-[42px] rounded-[12px] bg-[#FBF8F3] px-3.5 py-2.5 text-[11.5px] leading-snug text-[#57534E]"
+            >
+              {selectedCall ? (
+                <>
+                  <span className="font-bold text-[#2A2622]">
+                    {selectedCall.venue || 'Venue TBD'}
+                    {selectedCall.city ? `, ${selectedCall.city}` : ''}
+                  </span>
+                  {' · '}
+                  {prettyLabel(selectedCall.call_type)} · Deadline {formatShortDate(selectedCall.deadline)} ·{' '}
+                  {selectedCall.applicant_count ?? 0} applications
+                </>
+              ) : (
+                <span className="text-[#A39C94]">
+                  Hover, focus, or tap a call bar to see venue, type, and deadline.
+                </span>
+              )}
+            </div>
           </div>
         </Card>
 
@@ -326,15 +365,26 @@ export function OpportunitiesView({
                 segments={verificationSegments}
                 center={formatWhole(activeCount)}
                 centerSub="CALLS"
+                activeIndex={activeStatus}
+                onActiveChange={setActiveStatus}
               />
-              <div className="min-w-0 flex-1 space-y-2.5">
+              <div className="min-w-0 flex-1 space-y-1">
                 {[
                   { label: 'Verified', value: verifiedCount, color: '#D9521E' },
                   { label: 'In Review', value: reviewCount, color: '#2B2724' },
                   { label: 'Pending QR', value: pendingCount, color: '#D9D2C9' },
-                ].map((s) => (
-                  <div key={s.label} className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-[11.5px] text-[#57534E]">
+                ].map((s, i) => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    onMouseEnter={() => setActiveStatus(i)}
+                    onFocus={() => setActiveStatus(i)}
+                    onClick={() => setActiveStatus(i)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-2 py-1.5 text-[11.5px] text-[#57534E] transition-colors ${
+                      activeStatus === i ? 'bg-[#FBF8F3]' : 'hover:bg-[#FBF8F3]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
                       <span
                         className="h-2 w-2 shrink-0 rounded-full"
                         style={{ background: s.color }}
@@ -344,7 +394,7 @@ export function OpportunitiesView({
                     <span className="text-[11px] font-semibold text-[#8A847D]">
                       {Math.round((s.value / activeTotal) * 100)}%
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -359,9 +409,9 @@ export function OpportunitiesView({
       <Card className="mt-5 overflow-hidden">
         <CardHeader
           title="All Production Calls"
-          subtitle={`Showing ${rows.length} of ${formatWhole(search || status ? count : totalOpps || count)} ${
-            status ? prettyLabel(status).toLowerCase() : 'active'
-          } calls`}
+          subtitle={`Showing ${rows.length} of ${formatWhole(count)} ${
+            status ? `${prettyLabel(status).toLowerCase()} ` : ''
+          }calls`}
           right={
             <>
               <SearchField

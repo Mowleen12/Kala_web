@@ -5,6 +5,7 @@ import { jwtDecode } from 'npm:jwt-decode@4';
 import {
   parseGatewayRequest,
   ENTITY_COLUMNS,
+  DATE_COLUMNS,
   can,
   permissionsFor,
   restrictPayloadForRole,
@@ -155,6 +156,9 @@ async function handle(
       q = q.or(cols.searchable.map((c) => `${c}.ilike.%${term}%`).join(','));
     }
     for (const [k, v] of Object.entries(req.filters ?? {})) q = q.eq(k, v);
+    const dateCol = DATE_COLUMNS[req.entity];
+    if (dateCol && req.dateFrom) q = q.gte(dateCol, req.dateFrom);
+    if (dateCol && req.dateTo) q = q.lte(dateCol, req.dateTo);
 
     const { data, error, count } = await q;
     if (error) return { error: error.message };

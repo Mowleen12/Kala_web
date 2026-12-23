@@ -13,16 +13,25 @@ import {
 import {
   canSession,
   gatewayList,
+  gatewayListAll,
   gatewayGet,
   gatewayCreate,
   gatewayUpdate,
   gatewayDelete,
   type AdminSession,
 } from '../lib/adminGateway';
+import {
+  buildBuckets,
+  countInBuckets,
+  formatPeriodLabel,
+  rangeToTimestamps,
+  resolveDateRange,
+} from '../lib/adminDates';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import { runBulk } from '../lib/adminBulk';
 import { ReviewDrawer } from './ReviewDrawer';
 import { ConfirmDelete, Field } from './ProfilesView';
+import { DateRangeControls } from './DateRangeControls';
 import {
   Avatar,
   Card,
@@ -115,7 +124,11 @@ export function ApplicationsView({
 }) {
   const [rows, setRows] = useState<ApplicationRow[]>([]);
   const [count, setCount] = useState(0);
-  const { q: search, filter: status, page } = state;
+  const { q: search, filter: status, page, from, to } = state;
+  const range = resolveDateRange(from, to);
+  const rangeLabel = formatPeriodLabel(range);
+  const { dateFrom, dateTo } = rangeToTimestamps(range);
+  const [activeFunnel, setActiveFunnel] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ApplicationRow | 'new' | null>(null);
   const [reviewing, setReviewing] = useState<ApplicationRow | null>(null);
@@ -181,12 +194,13 @@ export function ApplicationsView({
   }, [search, status, page]);
 
   const loadOverview = useCallback(async () => {
-    const { rows, count } = await gatewayList<ApplicationLite>('applications', {
-      pageSize: 100,
+    const { rows, count } = await gatewayListAll<ApplicationLite>('applications', {
+      dateFrom,
+      dateTo,
     });
     setAllApps(rows);
     setAppTotal(count);
-  }, []);
+  }, [dateFrom, dateTo]);
 
   useEffect(() => {
     const t = setTimeout(load, 300);
@@ -207,7 +221,7 @@ export function ApplicationsView({
   const oppTitle = (id: string) =>
     opportunities.find((o) => o.id === id)?.title ?? id.slice(0, 8) + '…';
 
-  const total = appTotal || allApps.length;
+  const total = appTotal;
   const activeOppCount = opportunities.filter((o) => o.status === 'active').length;
   const shortlistedCount = allApps.filter(
     (a) => a.status === 'shortlisted' || a.status === 'selected'
@@ -260,15 +274,14 @@ export function ApplicationsView({
     },
   ];
 
-  const weekData = Array.from({ length: 6 }, (_, i) => {
-    const start = Date.now() - (6 - i) * 7 * day;
-    const end = Date.now() - (5 - i) * 7 * day;
-    const value = allApps.filter((a) => {
-      const t = new Date(a.created_at).getTime();
-      return t >= start && t <= end;
-    }).length;
-    return { label: `Wk ${i + 1}`, value };
-  });
+  const selectedFunnel = activeFunnel !== null ? funnel[activeFunnel] : null;
+  const buckets = buildBuckets(range);
+  const bucketCounts = countInBuckets(allApps.map((a) => a.created_at), buckets);
+  const velocityData = buckets.map((bucket, i) => ({
+    label: bucket.label,
+    value: bucketCounts[i],
+    hint: `${bucket.rangeLabel} · ${formatWhole(bucketCounts[i])} applications received`,
+  }));
 
   function exportSummary() {
     const header = ['Applicant', 'Opportunity', 'Status', 'Rating', 'Submitted'];
@@ -296,7 +309,7 @@ export function ApplicationsView({
     <div>
       <PageHeader
         title="Applications & Jury Evaluations"
-        subtitle={`${formatWhole(total)} applications this cycle • ${formatWhole(shortlistedCount)} shortlisted • ${formatWhole(selectedCount)} selected`}
+        subtitle={`${formatWhole(total)} applications this period • ${formatWhole(shortlistedCount)} shortlisted • ${formatWhole(selectedCount)} selected`}
       >
         <HeaderChip icon={QrCode}>{juryPanelCount} active jury panels</HeaderChip>
         {canCreate && (
@@ -313,9 +326,14 @@ export function ApplicationsView({
         </PrimaryButton>
       </PageHeader>
 
+      <DateRangeControls
+        range={range}
+        onChange={(next) => update({ from: next.from, to: next.to })}
+      />
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Total Submissions"
+          label="Applications Submitted"
           value={formatWhole(total)}
           icon={FileText}
           badge={growthBadge}
@@ -352,11 +370,21 @@ export function ApplicationsView({
         <Card>
           <CardHeader
             title="Application Funnel"
-            subtitle="Stage-by-stage progression across active calls"
+            subtitle={`Stage-by-stage progression (${rangeLabel})`}
           />
-          <div className="space-y-4 px-6 pb-6">
+          <div className="space-y-2 px-4 pb-5 sm:px-6">
             {funnel.map((row, i) => (
-              <div key={row.label}>
+              <button
+                key={row.label}
+                type="button"
+                aria-pressed={activeFunnel === i}
+                onMouseEnter={() => setActiveFunnel(i)}
+                onFocus={() => setActiveFunnel(i)}
+                onClick={() => setActiveFunnel(i)}
+                className={`block w-full rounded-[14px] px-2 py-2 text-left transition-colors ${
+                  activeFunnel === i ? 'bg-[#FDF4EE]' : 'hover:bg-[#FBF8F3]'
+                }`}
+              >
                 <div className="flex items-baseline justify-between gap-4">
                   <span className="text-[12.5px] font-bold text-[#2A2622]">{row.label}</span>
                   <span
@@ -368,19 +396,36 @@ export function ApplicationsView({
                   </span>
                 </div>
                 <Meter value={row.pct} color={row.color} className="mt-2.5" />
-              </div>
+              </button>
             ))}
+            <div
+              aria-live="polite"
+              className="mt-2 min-h-[38px] rounded-[12px] bg-[#FBF8F3] px-3.5 py-2.5 text-[11.5px] leading-snug text-[#57534E]"
+            >
+              {selectedFunnel ? (
+                <>
+                  <span className="font-bold text-[#2A2622]">{selectedFunnel.label}</span>
+                  {' · '}
+                  {formatWhole(selectedFunnel.value)} of {formatWhole(total)} applications (
+                  {selectedFunnel.pct}% of submissions)
+                </>
+              ) : (
+                <span className="text-[#A39C94]">
+                  Hover, focus, or tap a stage to inspect its share.
+                </span>
+              )}
+            </div>
           </div>
         </Card>
 
         <Card>
           <CardHeader
-            title="Jury Evaluation Velocity"
-            subtitle="Weekly QR scorecards logged by panels"
-            right={<Pill tone="orange">{weekData[5].value} THIS WEEK</Pill>}
+            title="Application Activity"
+            subtitle={`Applications received by period (${rangeLabel})`}
+            right={<Pill tone="orange">{formatWhole(total)} IN PERIOD</Pill>}
           />
           <div className="px-4 pb-5 sm:px-6">
-            <LineChart data={weekData} />
+            <LineChart data={velocityData} unit="applications" />
           </div>
         </Card>
       </div>
@@ -388,7 +433,7 @@ export function ApplicationsView({
       <Card className="mt-5 overflow-hidden">
         <CardHeader
           title="Applications Queue"
-          subtitle={`Showing ${rows.length} of ${formatWhole(search || status ? count : total)} applications`}
+          subtitle={`Showing ${rows.length} of ${formatWhole(count)} applications`}
           right={
             <>
               <SearchField

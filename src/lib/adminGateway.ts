@@ -21,6 +21,8 @@ export interface AdminSession {
 export interface ListOptions {
   search?: string;
   filters?: Record<string, string | number | boolean>;
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
 }
@@ -34,6 +36,8 @@ export function buildInvokeBody(
   if (opts.id) body.id = opts.id;
   if (opts.search) body.search = opts.search;
   if (opts.filters && Object.keys(opts.filters).length) body.filters = opts.filters;
+  if (opts.dateFrom) body.dateFrom = opts.dateFrom;
+  if (opts.dateTo) body.dateTo = opts.dateTo;
   if (opts.page) body.page = opts.page;
   if (opts.pageSize) body.pageSize = opts.pageSize;
   if (opts.payload) body.payload = opts.payload;
@@ -103,6 +107,24 @@ export async function gatewayList<T = Record<string, unknown>>(
     count: (data?.count as number) ?? 0,
     error,
   };
+}
+
+export async function gatewayListAll<T = Record<string, unknown>>(
+  entity: GatewayEntity,
+  opts: ListOptions = {},
+  cap = 1000
+): Promise<{ rows: T[]; count: number; error: string | null }> {
+  const rows: T[] = [];
+  let count = 0;
+  for (let page = 1; page <= 20; page += 1) {
+    const res = await gatewayList<T>(entity, { ...opts, page, pageSize: 100 });
+    if (res.error) return { rows, count: res.count || count, error: res.error };
+    rows.push(...res.rows);
+    count = res.count;
+    // ponytail: cap at 1000 rows for browser charts; aggregate in SQL if lists grow past that.
+    if ((count > 0 && rows.length >= count) || res.rows.length < 100 || rows.length >= cap) break;
+  }
+  return { rows, count, error: null };
 }
 
 export async function gatewayGet<T = Record<string, unknown>>(

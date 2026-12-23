@@ -18,6 +18,8 @@ export interface GatewayRequest {
   id?: string;
   search?: string;
   filters?: Record<string, string | number | boolean>;
+  dateFrom?: string;  // ISO timestamp, inclusive
+  dateTo?: string;    // ISO timestamp, inclusive
   page?: number;      // 1-based
   pageSize?: number;  // max 100
   payload?: Record<string, unknown>;
@@ -88,6 +90,13 @@ export const ENTITY_COLUMNS: Record<Entity, EntityColumns> = {
     filterable: ['application_id'],
   },
   session: { readable: [], writable: [], searchable: [], filterable: [] },
+};
+
+export const DATE_COLUMNS: Partial<Record<Entity, string>> = {
+  profiles: 'updated_at',
+  opportunities: 'created_at',
+  applications: 'created_at',
+  audit_log: 'created_at',
 };
 
 const PORTAL_READ: Action[] = ['list', 'get'];
@@ -210,6 +219,17 @@ export function parseGatewayRequest(
       }
     }
     if (Object.keys(filters).length) request.filters = filters;
+  }
+
+  if (action === 'list' && DATE_COLUMNS[entity]) {
+    for (const key of ['dateFrom', 'dateTo'] as const) {
+      const value = b[key];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+        return { ok: false, error: `${key} must be an ISO timestamp.` };
+      }
+      request[key] = value;
+    }
   }
 
   if (entity === 'review_notes' && action === 'create') {
