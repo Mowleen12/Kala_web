@@ -1,7 +1,39 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pencil, Trash2, Plus, Search, Star } from 'lucide-react';
+import {
+  BadgeCheck,
+  Download,
+  Eye,
+  FileText,
+  Plus,
+  QrCode,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import { gatewayList, gatewayGet, gatewayCreate, gatewayUpdate, gatewayDelete } from '../lib/adminGateway';
 import { ConfirmDelete, Field } from './ProfilesView';
+import {
+  Avatar,
+  Card,
+  CardHeader,
+  EmptyRow,
+  HeaderChip,
+  LineChart,
+  Meter,
+  PageHeader,
+  Pagination,
+  Pill,
+  PrimaryButton,
+  RowAction,
+  SearchField,
+  SelectField,
+  StatCard,
+  Table,
+  Td,
+  Th,
+  formatShortDate,
+  formatWhole,
+  type Tone,
+} from './ui';
 
 interface ApplicationRow {
   id: string;
@@ -9,6 +41,17 @@ interface ApplicationRow {
   applicant_id: string;
   applicant_name: string;
   applicant_avatar: string | null;
+  applicant_role?: string | null;
+  skills?: string | null;
+  status: string;
+  rating: number | null;
+  created_at: string;
+}
+
+interface ApplicationLite {
+  id: string;
+  opportunity_id: string;
+  applicant_name: string;
   status: string;
   rating: number | null;
   created_at: string;
@@ -17,6 +60,7 @@ interface ApplicationRow {
 interface OpportunityOption {
   id: string;
   title: string;
+  status?: string;
 }
 
 interface ProfileOption {
@@ -35,14 +79,18 @@ const STATUSES = [
   'withdrawn',
 ];
 
-const STATUS_STYLES: Record<string, string> = {
-  under_review: 'bg-zinc-100 text-zinc-600',
-  interview: 'bg-sky-100 text-sky-700',
-  shortlisted: 'bg-amber-100 text-amber-700',
-  selected: 'bg-green-100 text-green-700',
-  rejected: 'bg-red-100 text-red-700',
-  withdrawn: 'bg-zinc-100 text-zinc-400',
+const STATUS_META: Record<string, { label: string; tone: Tone }> = {
+  under_review: { label: 'Submitted', tone: 'neutral' },
+  interview: { label: 'Interview', tone: 'orange' },
+  shortlisted: { label: 'Shortlisted', tone: 'orange' },
+  selected: { label: 'Selected', tone: 'green' },
+  rejected: { label: 'Rejected', tone: 'red' },
+  withdrawn: { label: 'Withdrawn', tone: 'neutral' },
 };
+
+function statusMeta(status: string) {
+  return STATUS_META[status] ?? { label: status.replace(/_/g, ' '), tone: 'neutral' as Tone };
+}
 
 export function ApplicationsView() {
   const [rows, setRows] = useState<ApplicationRow[]>([]);
@@ -54,6 +102,8 @@ export function ApplicationsView() {
   const [editing, setEditing] = useState<ApplicationRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<ApplicationRow | null>(null);
   const [opportunities, setOpportunities] = useState<OpportunityOption[]>([]);
+  const [allApps, setAllApps] = useState<ApplicationLite[]>([]);
+  const [appTotal, setAppTotal] = useState(0);
 
   const load = useCallback(async () => {
     const filters = status ? { status } : undefined;
@@ -71,10 +121,22 @@ export function ApplicationsView() {
     }
   }, [search, status, page]);
 
+  const loadOverview = useCallback(async () => {
+    const { rows, count } = await gatewayList<ApplicationLite>('applications', {
+      pageSize: 100,
+    });
+    setAllApps(rows);
+    setAppTotal(count);
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(load, 300);
     return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
   useEffect(() => {
     gatewayList<OpportunityOption>('opportunities', { pageSize: 100 }).then(({ rows }) =>
@@ -83,156 +145,291 @@ export function ApplicationsView() {
   }, []);
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
-  const oppTitle = (id: string) => opportunities.find((o) => o.id === id)?.title ?? id.slice(0, 8) + '…';
+  const oppTitle = (id: string) =>
+    opportunities.find((o) => o.id === id)?.title ?? id.slice(0, 8) + '…';
+
+  const total = appTotal || allApps.length;
+  const activeOppCount = opportunities.filter((o) => o.status === 'active').length;
+  const shortlistedCount = allApps.filter(
+    (a) => a.status === 'shortlisted' || a.status === 'selected'
+  ).length;
+  const selectedCount = allApps.filter((a) => a.status === 'selected').length;
+  const screenedCount = allApps.filter((a) =>
+    ['interview', 'shortlisted', 'selected', 'rejected'].includes(a.status)
+  ).length;
+  const ratedApps = allApps.filter((a) => a.rating !== null);
+  const completionPct = allApps.length ? Math.round((ratedApps.length / allApps.length) * 100) : 0;
+  const pctOf = (n: number) =>
+    allApps.length ? Math.round((n / allApps.length) * 1000) / 10 : 0;
+
+  const day = 86_400_000;
+  const recentCount = allApps.filter(
+    (a) => new Date(a.created_at).getTime() >= Date.now() - 30 * day
+  ).length;
+  const prevCount = allApps.filter((a) => {
+    const t = new Date(a.created_at).getTime();
+    return t >= Date.now() - 60 * day && t < Date.now() - 30 * day;
+  }).length;
+  const growthBadge =
+    prevCount > 0
+      ? `${recentCount >= prevCount ? '+' : ''}${((recentCount - prevCount) / prevCount * 100).toFixed(1)}%`
+      : `${recentCount} new`;
+
+  const juryPanelCount = new Set(
+    (ratedApps.length ? ratedApps : allApps).map((a) => a.opportunity_id)
+  ).size;
+
+  const funnel = [
+    { label: '1. Submitted Portfolios', value: total, pct: 100, color: '#E45826' },
+    {
+      label: '2. Jury Screened',
+      value: screenedCount,
+      pct: pctOf(screenedCount),
+      color: '#C65324',
+    },
+    {
+      label: '3. Shortlisted for Audition',
+      value: shortlistedCount,
+      pct: pctOf(shortlistedCount),
+      color: '#2B2724',
+    },
+    {
+      label: '4. Selected & Confirmed',
+      value: selectedCount,
+      pct: pctOf(selectedCount),
+      color: '#2F7A50',
+    },
+  ];
+
+  const weekData = Array.from({ length: 6 }, (_, i) => {
+    const start = Date.now() - (6 - i) * 7 * day;
+    const end = Date.now() - (5 - i) * 7 * day;
+    const value = allApps.filter((a) => {
+      const t = new Date(a.created_at).getTime();
+      return t >= start && t <= end;
+    }).length;
+    return { label: `Wk ${i + 1}`, value };
+  });
+
+  function exportSummary() {
+    const header = ['Applicant', 'Opportunity', 'Status', 'Rating', 'Submitted'];
+    const lines = allApps.map((a) => [
+      a.applicant_name,
+      oppTitle(a.opportunity_id),
+      statusMeta(a.status).label,
+      a.rating ?? '',
+      formatShortDate(a.created_at),
+    ]);
+    const csv = [header, ...lines]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'kala-applications-summary.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight">Applications</h1>
-          <div className="text-xs text-zinc-500">{count} total</div>
-        </div>
+    <div>
+      <PageHeader
+        title="Applications & Jury Evaluations"
+        subtitle={`${formatWhole(total)} applications this cycle • ${formatWhole(shortlistedCount)} shortlisted • ${formatWhole(selectedCount)} selected`}
+      >
+        <HeaderChip icon={QrCode}>{juryPanelCount} active jury panels</HeaderChip>
         <button
+          type="button"
           onClick={() => setEditing('new')}
-          className="flex items-center gap-2 bg-[#E45826] text-white rounded-xl px-4 py-2 text-sm font-medium hover:bg-[#d04d1f]"
+          className="inline-flex h-10 items-center gap-2 rounded-[12px] border border-[#EDE7DF] bg-white px-3.5 text-[12.5px] font-semibold text-[#3A3531] shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition-colors hover:border-[#D9521E] hover:text-[#D9521E]"
         >
-          <Plus className="w-4 h-4" /> New application
+          <Plus className="h-4 w-4 text-[#D9521E]" /> New application
         </button>
+        <PrimaryButton icon={Download} onClick={exportSummary}>
+          Export summary
+        </PrimaryButton>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Total Submissions"
+          value={formatWhole(total)}
+          icon={FileText}
+          badge={growthBadge}
+          tone="orange"
+          hint={`Across ${activeOppCount} active calls`}
+        />
+        <StatCard
+          label="Shortlisted"
+          value={formatWhole(shortlistedCount)}
+          icon={Star}
+          badge={`${pctOf(shortlistedCount).toFixed(1)}%`}
+          tone="neutral"
+          hint="Awaiting final audition"
+        />
+        <StatCard
+          label="Selected Artists"
+          value={formatWhole(selectedCount)}
+          icon={BadgeCheck}
+          badge="Confirmed"
+          tone="green"
+          hint={`${pctOf(selectedCount).toFixed(1)}% overall selection rate`}
+        />
+        <StatCard
+          label="Jury Completion"
+          value={`${completionPct}%`}
+          icon={QrCode}
+          badge={`${ratedApps.length} / ${allApps.length}`}
+          tone="green"
+          hint="QR scorecards submitted"
+        />
       </div>
 
-      <div className="flex gap-3 mb-4">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-          <input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            placeholder="Search applicant or skills…"
-            className="w-full rounded-xl border border-zinc-200 pl-9 pr-3 py-2 text-sm"
+      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+        <Card>
+          <CardHeader
+            title="Application Funnel"
+            subtitle="Stage-by-stage progression across active calls"
           />
-        </div>
-        <select
-          value={status}
-          onChange={(e) => {
-            setPage(1);
-            setStatus(e.target.value);
-          }}
-          className="rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-        >
-          <option value="">All statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+          <div className="space-y-4 px-6 pb-6">
+            {funnel.map((row, i) => (
+              <div key={row.label}>
+                <div className="flex items-baseline justify-between gap-4">
+                  <span className="text-[12.5px] font-bold text-[#2A2622]">{row.label}</span>
+                  <span
+                    className={`shrink-0 text-[11.5px] font-bold ${
+                      i === funnel.length - 1 ? 'text-[#2F7A50]' : 'text-[#3A3531]'
+                    }`}
+                  >
+                    {formatWhole(row.value)} ({row.pct}%)
+                  </span>
+                </div>
+                <Meter value={row.pct} color={row.color} className="mt-2.5" />
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Jury Evaluation Velocity"
+            subtitle="Weekly QR scorecards logged by panels"
+            right={<Pill tone="orange">{weekData[5].value} THIS WEEK</Pill>}
+          />
+          <div className="px-4 pb-5 sm:px-6">
+            <LineChart data={weekData} />
+          </div>
+        </Card>
       </div>
 
-      {error && (
-        <div className="bg-red-50 text-red-700 rounded-xl px-4 py-2 text-xs mb-4">{error}</div>
-      )}
+      <Card className="mt-5 overflow-hidden">
+        <CardHeader
+          title="Applications Queue"
+          subtitle={`Showing ${rows.length} of ${formatWhole(search || status ? count : total)} applications`}
+          right={
+            <>
+              <SearchField
+                value={search}
+                onChange={(e) => {
+                  setPage(1);
+                  setSearch(e.target.value);
+                }}
+                placeholder="Search artist or call..."
+                className="w-full sm:w-56"
+              />
+              <SelectField
+                value={status}
+                onChange={(e) => {
+                  setPage(1);
+                  setStatus(e.target.value);
+                }}
+                className="w-full sm:w-40"
+              >
+                <option value="">All stages</option>
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s.replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </SelectField>
+            </>
+          }
+        />
 
-      <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[10px] uppercase tracking-wide text-zinc-500">
-              <th className="px-4 py-3">Applicant</th>
-              <th className="px-4 py-3">Opportunity</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Rating</th>
-              <th className="px-4 py-3">Created</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+        {error && (
+          <div className="mx-6 mb-4 rounded-xl bg-red-50 px-4 py-2.5 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <Table minWidth={900}>
+          <thead className="bg-[#FBF8F3]">
+            <tr>
+              <Th>Applicant</Th>
+              <Th>Opportunity</Th>
+              <Th>Jury Score</Th>
+              <Th>Stage</Th>
+              <Th>Submitted</Th>
+              <Th className="text-right">Actions</Th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-zinc-100 hover:bg-zinc-50">
-                <td className="px-4 py-3">
-                  <span className="flex items-center gap-2">
-                    {r.applicant_avatar ? (
-                      <img
-                        src={r.applicant_avatar}
-                        alt=""
-                        className="w-6 h-6 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-6 h-6 rounded-full bg-zinc-100" />
-                    )}
-                    {r.applicant_name}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-zinc-500 max-w-[220px] truncate">
-                  {oppTitle(r.opportunity_id)}
-                </td>
-                <td className="px-4 py-3">
-                  <span
-                    className={`text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full ${
-                      STATUS_STYLES[r.status] ?? 'bg-zinc-100 text-zinc-600'
-                    }`}
-                  >
-                    {r.status}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  {r.rating ? (
-                    <span className="inline-flex items-center gap-1 text-xs text-amber-600">
-                      <Star className="w-3 h-3 fill-amber-500 text-amber-500" /> {r.rating}
+            {rows.map((r) => {
+              const meta = statusMeta(r.status);
+              return (
+                <tr key={r.id} className="border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8]">
+                  <Td>
+                    <span className="flex items-center gap-3">
+                      <Avatar name={r.applicant_name} src={r.applicant_avatar} size={36} />
+                      <span className="min-w-0">
+                        <span className="block font-bold leading-snug text-[#1F1B18]">
+                          {r.applicant_name}
+                        </span>
+                        {r.skills && (
+                          <span className="mt-0.5 block max-w-[180px] truncate text-[11px] text-[#8A847D]">
+                            {r.skills.split(/[,;\n]/)[0]}
+                          </span>
+                        )}
+                      </span>
                     </span>
-                  ) : (
-                    <span className="text-zinc-300">—</span>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-xs text-zinc-500">
-                  {new Date(r.created_at).toLocaleDateString()}
-                </td>
-                <td className="px-4 py-3 text-right whitespace-nowrap">
-                  <button
-                    onClick={() => setEditing(r)}
-                    className="text-[#E45826] text-xs font-medium mr-3 inline-flex items-center gap-1"
-                  >
-                    <Pencil className="w-3 h-3" /> Edit
-                  </button>
-                  <button
-                    onClick={() => setDeleting(r)}
-                    className="text-red-600 text-xs font-medium inline-flex items-center gap-1"
-                  >
-                    <Trash2 className="w-3 h-3" /> Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={6} className="text-center text-zinc-400 text-sm py-16">
-                  No applications found.
-                </td>
-              </tr>
-            )}
+                  </Td>
+                  <Td className="max-w-[220px] text-[#57534E]">{oppTitle(r.opportunity_id)}</Td>
+                  <Td className="whitespace-nowrap">
+                    {r.rating !== null ? (
+                      <span className="font-bold text-[#1F1B18]">{r.rating} / 5</span>
+                    ) : (
+                      <span className="text-[11.5px] text-[#8A847D]">Pending</span>
+                    )}
+                  </Td>
+                  <Td>
+                    <Pill tone={meta.tone}>{meta.label}</Pill>
+                  </Td>
+                  <Td className="whitespace-nowrap text-[11.5px] text-[#6B655F]">
+                    {formatShortDate(r.created_at)}
+                  </Td>
+                  <Td className="whitespace-nowrap text-right">
+                    <RowAction icon={Eye} onClick={() => setEditing(r)} className="mr-4">
+                      Dossier
+                    </RowAction>
+                    <RowAction
+                      icon={Trash2}
+                      tone="red"
+                      title={`Delete application by ${r.applicant_name}`}
+                      onClick={() => setDeleting(r)}
+                    />
+                  </Td>
+                </tr>
+              );
+            })}
+            {!rows.length && <EmptyRow colSpan={6}>No applications found.</EmptyRow>}
           </tbody>
-        </table>
-      </div>
-
-      <div className="flex items-center justify-end gap-3 mt-4 text-xs text-zinc-500">
-        <button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Prev
-        </button>
-        <span>
-          Page {page} of {pages}
-        </span>
-        <button
-          disabled={page >= pages}
-          onClick={() => setPage((p) => p + 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Next
-        </button>
-      </div>
+        </Table>
+        <div className="border-t border-[#F0ECE7]">
+          <Pagination page={page} pages={pages} onPage={setPage} />
+        </div>
+      </Card>
 
       {editing && (
         <ApplicationForm
@@ -242,6 +439,7 @@ export function ApplicationsView() {
           onSaved={() => {
             setEditing(null);
             load();
+            loadOverview();
           }}
         />
       )}
@@ -255,6 +453,7 @@ export function ApplicationsView() {
             if (error) setError(error);
             setDeleting(null);
             load();
+            loadOverview();
           }}
         />
       )}

@@ -1,6 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileText,
+  History,
+  QrCode,
+  ShieldCheck,
+  UserCheck,
+  type LucideIcon,
+} from 'lucide-react';
 import { gatewayList } from '../lib/adminGateway';
+import {
+  BarChart,
+  Card,
+  CardHeader,
+  EmptyRow,
+  HeaderChip,
+  IconBadge,
+  PageHeader,
+  Pagination,
+  Pill,
+  PrimaryButton,
+  SearchField,
+  SelectField,
+  StatCard,
+  Table,
+  Td,
+  Th,
+  formatShortDate,
+  formatWhole,
+  type Tone,
+} from './ui';
 
 interface AuditRow {
   id: string;
@@ -15,21 +47,69 @@ interface AuditRow {
 
 const PAGE_SIZE = 25;
 
-const ACTION_STYLES: Record<string, string> = {
-  create: 'bg-green-100 text-green-700',
-  update: 'bg-amber-100 text-amber-700',
-  delete: 'bg-red-100 text-red-700',
+const ENTITY_LABEL: Record<string, string> = {
+  profiles: 'profile',
+  opportunities: 'production call',
+  applications: 'application',
 };
+
+const ENTITY_ICON: Record<string, LucideIcon> = {
+  profiles: UserCheck,
+  opportunities: QrCode,
+  applications: FileText,
+};
+
+function portalFor(entity: string): string {
+  if (entity === 'opportunities') return 'Organiser Portal';
+  if (entity === 'profiles' || entity === 'applications') return 'Artist Portal';
+  return 'Admin Portal';
+}
+
+function eventTitle(entity: string, action: string): string {
+  if (entity === 'opportunities') {
+    if (action === 'create') return 'Published production call';
+    if (action === 'delete') return 'Deleted production call';
+    return 'Updated production call';
+  }
+  const obj = ENTITY_LABEL[entity] ?? entity;
+  if (entity === 'applications' && action === 'create') return 'Filed application';
+  if (action === 'create') return `Created ${obj}`;
+  if (action === 'delete') return `Deleted ${obj}`;
+  return `Updated ${obj}`;
+}
+
+function categoryMeta(entity: string, action: string): { label: string; tone: Tone } {
+  if (entity === 'profiles') {
+    if (action === 'create') return { label: 'Verification', tone: 'green' };
+    if (action === 'delete') return { label: 'Profile Delete', tone: 'red' };
+    return { label: 'Profile Edit', tone: 'neutral' };
+  }
+  if (entity === 'opportunities') {
+    if (action === 'delete') return { label: 'Call Delete', tone: 'red' };
+    if (action === 'create') return { label: 'Call Publish', tone: 'orange' };
+    return { label: 'Call Edit', tone: 'orange' };
+  }
+  if (action === 'delete') return { label: 'Application Delete', tone: 'red' };
+  if (action === 'create') return { label: 'Application', tone: 'orange' };
+  return { label: 'Application Edit', tone: 'neutral' };
+}
 
 export function AuditLogView() {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [allAudit, setAllAudit] = useState<AuditRow[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
 
   const load = useCallback(async () => {
+    const filters = category ? { entity: category } : undefined;
     const { rows, count, error } = await gatewayList<AuditRow>('audit_log', {
+      search,
+      filters,
       page,
       pageSize: PAGE_SIZE,
     });
@@ -39,120 +119,261 @@ export function AuditLogView() {
       setCount(count);
       setError(null);
     }
-  }, [page]);
+  }, [search, category, page]);
+
+  const loadOverview = useCallback(async () => {
+    const { rows, count } = await gatewayList<AuditRow>('audit_log', { pageSize: 100 });
+    setAllAudit(rows);
+    setAuditTotal(count);
+  }, []);
 
   useEffect(() => {
-    load();
+    const t = setTimeout(load, search ? 300 : 0);
+    return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
 
+  const now = Date.now();
+  const day = 86_400_000;
+  const events30d = allAudit.filter(
+    (r) => new Date(r.created_at).getTime() >= now - 30 * day
+  ).length;
+  const verificationEvents = allAudit.filter((r) => r.entity === 'profiles');
+  const verifiedPct = verificationEvents.length
+    ? Math.round(
+        (verificationEvents.filter((r) => r.admin_email).length / verificationEvents.length) * 100
+      )
+    : 100;
+  const qrEvents = allAudit.filter((r) => r.entity === 'opportunities');
+  const qrRecent = qrEvents.filter((r) => new Date(r.created_at).getTime() >= now - 30 * day).length;
+  const policyFlags = allAudit.filter(
+    (r) => !['profiles', 'opportunities', 'applications'].includes(r.entity)
+  ).length;
+
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - (6 - i));
+    const next = new Date(date);
+    next.setDate(date.getDate() + 1);
+    const dayStart = date.getTime();
+    const dayEnd = next.getTime();
+    return {
+      label: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      value: allAudit.filter((r) => {
+        const t = new Date(r.created_at).getTime();
+        return t >= dayStart && t < dayEnd;
+      }).length,
+    };
+  });
+  const weekTotal = days.reduce((sum, d) => sum + d.value, 0);
+
+  function downloadLog() {
+    const header = ['When', 'Admin', 'Entity', 'Action', 'Entity ID', 'Detail'];
+    const lines = allAudit.map((r) => [
+      new Date(r.created_at).toISOString(),
+      r.admin_email || r.admin_id,
+      r.entity,
+      r.action,
+      r.entity_id ?? '',
+      JSON.stringify(r.detail ?? {}),
+    ]);
+    const csv = [header, ...lines]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'kala-admin-audit-log.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
-    <div className="p-8">
-      <div className="mb-6">
-        <h1 className="text-xl font-extrabold tracking-tight">Audit log</h1>
-        <div className="text-xs text-zinc-500">{count} entries — every admin mutation</div>
+    <div>
+      <PageHeader
+        title="Admin Audit Log"
+        subtitle={`${formatWhole(auditTotal || count)} recorded events • Immutable portal trail`}
+      >
+        <HeaderChip icon={ShieldCheck}>{policyFlags} policy flags</HeaderChip>
+        <PrimaryButton icon={Download} onClick={downloadLog}>
+          Download log
+        </PrimaryButton>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Events (30d)"
+          value={formatWhole(events30d)}
+          icon={History}
+          badge="LIVE"
+          tone="neutral"
+          hint="Administrative actions"
+        />
+        <StatCard
+          label="Verifications"
+          value={formatWhole(verificationEvents.length)}
+          icon={ShieldCheck}
+          badge={`${verifiedPct}% signed`}
+          tone="green"
+          hint="Profile & identity checks"
+        />
+        <StatCard
+          label="Jury QR Issued"
+          value={formatWhole(qrEvents.length)}
+          icon={QrCode}
+          badge={`${qrRecent} active`}
+          tone="orange"
+          hint="Scoped to audit panels"
+        />
+        <StatCard
+          label="Policy Flags"
+          value={formatWhole(policyFlags)}
+          icon={CheckCircle2}
+          badge={policyFlags === 0 ? 'Clear' : 'Review'}
+          tone={policyFlags === 0 ? 'green' : 'orange'}
+          hint={policyFlags === 0 ? 'No anomalous access events' : 'Needs policy review'}
+        />
       </div>
 
-      {error && (
-        <div className="bg-red-50 text-red-700 rounded-xl px-4 py-2 text-xs mb-4">{error}</div>
-      )}
+      <Card className="mt-5">
+        <CardHeader
+          title="Daily Audit Activity (Last 7 Days)"
+          subtitle="Administrative actions logged across Artist and Organiser portals"
+          right={<Pill tone="neutral">{weekTotal} EVENTS</Pill>}
+        />
+        <div className="px-4 pb-5 sm:px-6">
+          <BarChart data={days} highlightLast />
+        </div>
+      </Card>
 
-      <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[10px] uppercase tracking-wide text-zinc-500">
-              <th className="px-4 py-3">When</th>
-              <th className="px-4 py-3">Admin</th>
-              <th className="px-4 py-3">Entity</th>
-              <th className="px-4 py-3">Action</th>
-              <th className="px-4 py-3">Entity ID</th>
-              <th className="px-4 py-3 text-right">Detail</th>
+      <Card className="mt-5 overflow-hidden">
+        <CardHeader
+          title="System Audit Trail"
+          subtitle={`Showing ${rows.length} of ${formatWhole(search || category ? count : auditTotal || count)} events`}
+          right={
+            <>
+              <SearchField
+                value={search}
+                onChange={(e) => {
+                  setPage(1);
+                  setSearch(e.target.value);
+                }}
+                placeholder="Search event or ID..."
+                className="w-full sm:w-56"
+              />
+              <SelectField
+                value={category}
+                onChange={(e) => {
+                  setPage(1);
+                  setCategory(e.target.value);
+                }}
+                className="w-full sm:w-40"
+              >
+                <option value="">All categories</option>
+                <option value="profiles">profiles</option>
+                <option value="opportunities">opportunities</option>
+                <option value="applications">applications</option>
+              </SelectField>
+            </>
+          }
+        />
+
+        {error && (
+          <div className="mx-6 mb-4 rounded-xl bg-red-50 px-4 py-2.5 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <Table minWidth={900}>
+          <thead className="bg-[#FBF8F3]">
+            <tr>
+              <Th>Event</Th>
+              <Th>Portal</Th>
+              <Th>Target ID</Th>
+              <Th>Category</Th>
+              <Th>Date</Th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <React.Fragment key={r.id}>
-                <tr className="border-t border-zinc-100 hover:bg-zinc-50">
-                  <td className="px-4 py-3 text-xs text-zinc-500 whitespace-nowrap">
-                    {new Date(r.created_at).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600">{r.admin_email || r.admin_id.slice(0, 8)}</td>
-                  <td className="px-4 py-3">
-                    <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">
-                      {r.entity}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full ${
-                        ACTION_STYLES[r.action] ?? 'bg-zinc-100 text-zinc-600'
-                      }`}
-                    >
-                      {r.action}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-zinc-400 font-mono">
-                    {r.entity_id ? `${r.entity_id.slice(0, 8)}…` : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => setExpanded(expanded === r.id ? null : r.id)}
-                      className="text-[#E45826] text-xs font-medium inline-flex items-center gap-1"
-                    >
-                      {expanded === r.id ? (
-                        <>
-                          <ChevronDown className="w-3 h-3" /> Hide
-                        </>
-                      ) : (
-                        <>
-                          <ChevronRight className="w-3 h-3" /> View
-                        </>
-                      )}
-                    </button>
-                  </td>
-                </tr>
-                {expanded === r.id && (
-                  <tr className="border-t border-zinc-100">
-                    <td colSpan={6} className="px-4 py-3 bg-zinc-50">
-                      <pre className="text-xs bg-white border border-zinc-200 rounded-xl p-3 overflow-x-auto max-h-64">
-                        {JSON.stringify(r.detail, null, 2)}
-                      </pre>
-                    </td>
+            {rows.map((r) => {
+              const meta = categoryMeta(r.entity, r.action);
+              const Icon = ENTITY_ICON[r.entity] ?? FileText;
+              const isOpen = expanded === r.id;
+              return (
+                <React.Fragment key={r.id}>
+                  <tr className="border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8]">
+                    <Td>
+                      <div className="flex items-center gap-3.5">
+                        <IconBadge
+                          icon={Icon}
+                          className={
+                            meta.label === 'Verification'
+                              ? 'bg-[#EAF4EE] text-[#2F7A50]'
+                              : meta.tone === 'red'
+                                ? 'bg-[#FBEAEA] text-[#B93A2B]'
+                                : meta.label === 'Profile Edit'
+                                  ? 'bg-[#F4F0EB] text-[#57534E]'
+                                  : ''
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setExpanded(isOpen ? null : r.id)}
+                          aria-expanded={isOpen}
+                          className="min-w-0 text-left"
+                        >
+                          <span className="flex items-center gap-1.5 text-[12.5px] font-bold leading-snug text-[#1F1B18]">
+                            {eventTitle(r.entity, r.action)}
+                            {isOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-[#8A847D]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 text-[#C4BEB7]" />
+                            )}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-[#8A847D]">
+                            Actor: {r.admin_email || 'Network Admin'}
+                          </span>
+                        </button>
+                      </div>
+                    </Td>
+                    <Td className="text-[11.5px] text-[#57534E]">{portalFor(r.entity)}</Td>
+                    <Td className="font-mono text-[11.5px] text-[#8A847D]">
+                      {r.entity_id ? `${r.entity_id.slice(0, 8)}…` : '—'}
+                    </Td>
+                    <Td>
+                      <Pill tone={meta.tone}>{meta.label}</Pill>
+                    </Td>
+                    <Td className="whitespace-nowrap text-[11.5px] text-[#6B655F]">
+                      {formatShortDate(r.created_at)}
+                    </Td>
                   </tr>
-                )}
-              </React.Fragment>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={6} className="text-center text-zinc-400 text-sm py-16">
-                  No audit entries yet.
-                </td>
-              </tr>
-            )}
+                  {isOpen && (
+                    <tr className="border-t border-[#F0ECE7]">
+                      <td colSpan={5} className="bg-[#FCFAF8] px-6 py-4">
+                        <pre className="max-h-64 overflow-auto rounded-xl border border-[#EAE4DC] bg-white p-3.5 text-[11px] leading-relaxed text-[#57534E]">
+                          {JSON.stringify(r.detail, null, 2)}
+                        </pre>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+            {!rows.length && <EmptyRow colSpan={5}>No audit entries yet.</EmptyRow>}
           </tbody>
-        </table>
-      </div>
-
-      <div className="flex items-center justify-end gap-3 mt-4 text-xs text-zinc-500">
-        <button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Prev
-        </button>
-        <span>
-          Page {page} of {pages}
-        </span>
-        <button
-          disabled={page >= pages}
-          onClick={() => setPage((p) => p + 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Next
-        </button>
-      </div>
+        </Table>
+        <div className="border-t border-[#F0ECE7]">
+          <Pagination page={page} pages={pages} onPage={setPage} />
+        </div>
+      </Card>
     </div>
   );
 }

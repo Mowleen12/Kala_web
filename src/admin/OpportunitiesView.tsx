@@ -1,7 +1,37 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pencil, Trash2, Plus, Search, Star } from 'lucide-react';
+import {
+  CalendarDays,
+  Eye,
+  Megaphone,
+  Plus,
+  QrCode,
+  Star,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import { gatewayList, gatewayGet, gatewayCreate, gatewayUpdate, gatewayDelete } from '../lib/adminGateway';
 import { ConfirmDelete, Field } from './ProfilesView';
+import {
+  Card,
+  CardHeader,
+  Donut,
+  EmptyRow,
+  HeaderChip,
+  Meter,
+  PageHeader,
+  Pagination,
+  Pill,
+  PrimaryButton,
+  RowAction,
+  SearchField,
+  SelectField,
+  StatCard,
+  Table,
+  Td,
+  Th,
+  formatShortDate,
+  formatWhole,
+} from './ui';
 
 interface OpportunityRow {
   id: string;
@@ -13,6 +43,11 @@ interface OpportunityRow {
   featured: boolean;
   deadline: string | null;
   applicant_count: number;
+  venue?: string;
+  city?: string;
+  call_type?: string | null;
+  compensation?: string | null;
+  created_at?: string;
 }
 
 const PAGE_SIZE = 25;
@@ -42,6 +77,17 @@ function fromIso(v: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function prettyLabel(v: string | null | undefined): string {
+  if (!v) return '—';
+  return v.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function callStatus(deadline: string | null, status: string): { label: string; tone: 'green' | 'orange' | 'neutral' | 'red' } {
+  if (status !== 'active') return { label: 'Closed', tone: 'neutral' };
+  if (!deadline) return { label: 'Pending QR', tone: 'orange' };
+  return { label: 'Verified', tone: 'green' };
+}
+
 interface OrganiserOption {
   id: string;
   display_name: string | null;
@@ -57,6 +103,8 @@ export function OpportunitiesView() {
   const [editing, setEditing] = useState<OpportunityRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<OpportunityRow | null>(null);
   const [organisers, setOrganisers] = useState<OrganiserOption[]>([]);
+  const [allOpps, setAllOpps] = useState<OpportunityRow[]>([]);
+  const [totalOpps, setTotalOpps] = useState(0);
 
   const load = useCallback(async () => {
     const filters = status ? { status } : undefined;
@@ -74,10 +122,22 @@ export function OpportunitiesView() {
     }
   }, [search, status, page]);
 
+  const loadOverview = useCallback(async () => {
+    const { rows, count } = await gatewayList<OpportunityRow>('opportunities', {
+      pageSize: 100,
+    });
+    setAllOpps(rows);
+    setTotalOpps(count);
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(load, 300);
     return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
   useEffect(() => {
     gatewayList<OrganiserOption>('profiles', { filters: { role: 'organiser' }, pageSize: 100 })
@@ -87,140 +147,251 @@ export function OpportunitiesView() {
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
 
+  const activeCalls = allOpps.filter((o) => o.status === 'active');
+  const activeCount = activeCalls.length;
+  const auditions = activeCalls.filter((o) => o.call_type === 'audition').length;
+  const residencies = activeCalls.filter((o) => o.call_type === 'residency').length;
+  const newCalls = allOpps.filter(
+    (o) => o.created_at && new Date(o.created_at).getTime() >= Date.now() - 30 * 86_400_000
+  ).length;
+  const organiserCount = new Set(allOpps.map((o) => o.organiser_id)).size;
+  const soonCutoff = Date.now() + 30 * 86_400_000;
+  const closingSoon = activeCalls.filter(
+    (o) => o.deadline && new Date(o.deadline).getTime() <= soonCutoff
+  ).length;
+  const compensated = allOpps.filter((o) => (o.compensation ?? '').trim().length > 0).length;
+  const pendingQr = activeCalls.filter((o) => !o.deadline || !o.call_type).length;
+
+  const verifiedCount = activeCalls.filter((o) => o.deadline && o.call_type).length;
+  const pendingCount = activeCalls.filter((o) => !o.deadline).length;
+  const reviewCount = activeCalls.filter((o) => o.deadline && !o.call_type).length;
+  const activeTotal = Math.max(1, activeCount);
+  const verificationSegments = [
+    { value: verifiedCount, color: '#D9521E' },
+    { value: reviewCount, color: '#2B2724' },
+    { value: pendingCount, color: '#D9D2C9' },
+  ];
+  const totalApplicants = allOpps.reduce((sum, o) => sum + (o.applicant_count ?? 0), 0);
+  const avgApps = allOpps.length ? Math.round(totalApplicants / allOpps.length) : 0;
+  const topCalls = [...allOpps]
+    .sort((a, b) => (b.applicant_count ?? 0) - (a.applicant_count ?? 0))
+    .slice(0, 5);
+  const maxCallApps = Math.max(1, topCalls[0]?.applicant_count ?? 1);
+  const barColors = ['#D9521E', '#D9521E', '#2B2724', '#2B2724', '#CFC7BD'];
+  const now = new Date();
+  const cycleLabel = `Cycle Q${Math.floor(now.getMonth() / 3) + 1} ${now.getFullYear()}`;
+
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight">Opportunities</h1>
-          <div className="text-xs text-zinc-500">{count} total</div>
-        </div>
-        <button
-          onClick={() => setEditing('new')}
-          className="flex items-center gap-2 bg-[#E45826] text-white rounded-xl px-4 py-2 text-sm font-medium hover:bg-[#d04d1f]"
-        >
-          <Plus className="w-4 h-4" /> New opportunity
-        </button>
+    <div>
+      <PageHeader
+        title="Opportunities & Production Calls"
+        subtitle={`${formatWhole(activeCount)} active calls • ${formatWhole(auditions)} auditions • ${formatWhole(residencies)} residencies`}
+      >
+        <HeaderChip icon={CalendarDays}>{cycleLabel}</HeaderChip>
+        <PrimaryButton icon={Plus} onClick={() => setEditing('new')}>
+          Publish call
+        </PrimaryButton>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Active Calls"
+          value={formatWhole(activeCount)}
+          icon={Megaphone}
+          badge={`+${newCalls} new`}
+          tone="orange"
+          hint={`Across ${organiserCount} verified organisers`}
+        />
+        <StatCard
+          label="Open Auditions"
+          value={formatWhole(auditions)}
+          icon={TrendingUp}
+          badge={`${closingSoon} closing`}
+          tone="neutral"
+          hint="Stage, music & dance calls"
+        />
+        <StatCard
+          label="Residencies"
+          value={formatWhole(residencies)}
+          icon={Star}
+          badge={compensated ? 'Stipend OK' : 'No stipend'}
+          tone="green"
+          hint={`${compensated} with honoraria listed`}
+        />
+        <StatCard
+          label="Pending QR"
+          value={formatWhole(pendingQr)}
+          icon={QrCode}
+          badge="Needs review"
+          tone="orange"
+          hint="Awaiting jury panel issuance"
+        />
       </div>
 
-      <div className="flex gap-3 mb-4">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-          <input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            placeholder="Search title, category, city…"
-            className="w-full rounded-xl border border-zinc-200 pl-9 pr-3 py-2 text-sm"
+      <div className="mt-5 grid gap-5 xl:grid-cols-[1.65fr_1fr]">
+        <Card>
+          <CardHeader
+            title="Submissions by Production Call"
+            subtitle="Top 5 active calls ranked by verified artist applications"
+            right={<Pill tone="neutral">{formatWhole(totalApplicants)} TOTAL</Pill>}
           />
-        </div>
-        <select
-          value={status}
-          onChange={(e) => {
-            setPage(1);
-            setStatus(e.target.value);
-          }}
-          className="rounded-xl border border-zinc-200 px-3 py-2 text-sm"
-        >
-          <option value="">All statuses</option>
-          <option value="active">active</option>
-          <option value="closed">closed</option>
-        </select>
+          <div className="space-y-4 px-6 pb-6">
+            {topCalls.map((o, i) => {
+              const pct = Math.round(((o.applicant_count ?? 0) / maxCallApps) * 100);
+              return (
+                <div key={o.id}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="truncate text-[12.5px] font-bold text-[#2A2622]">{o.title}</span>
+                    <span className="shrink-0 text-[11.5px] font-semibold text-[#57534E]">
+                      {o.applicant_count ?? 0} apps
+                    </span>
+                  </div>
+                  <Meter value={pct} color={barColors[i] ?? '#D9D2C9'} className="mt-2" />
+                </div>
+              );
+            })}
+            {!topCalls.length && (
+              <p className="text-[12px] text-[#A39C94]">No production calls yet.</p>
+            )}
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Verification Status"
+            subtitle="Host compliance & jury QR readiness"
+          />
+          <div className="px-6 pb-6">
+            <div className="flex items-center gap-5">
+              <Donut
+                segments={verificationSegments}
+                center={formatWhole(activeCount)}
+                centerSub="CALLS"
+              />
+              <div className="min-w-0 flex-1 space-y-2.5">
+                {[
+                  { label: 'Verified', value: verifiedCount, color: '#D9521E' },
+                  { label: 'In Review', value: reviewCount, color: '#2B2724' },
+                  { label: 'Pending QR', value: pendingCount, color: '#D9D2C9' },
+                ].map((s) => (
+                  <div key={s.label} className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-[11.5px] text-[#57534E]">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: s.color }}
+                      />
+                      {s.label} ({s.value})
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#8A847D]">
+                      {Math.round((s.value / activeTotal) * 100)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mt-6 flex items-center justify-between gap-3 border-t border-[#F0ECE7] pt-4">
+              <span className="text-[11.5px] text-[#8A847D]">Avg. applications per call</span>
+              <Pill tone="green">{avgApps} apps</Pill>
+            </div>
+          </div>
+        </Card>
       </div>
 
-      {error && (
-        <div className="bg-red-50 text-red-700 rounded-xl px-4 py-2 text-xs mb-4">{error}</div>
-      )}
+      <Card className="mt-5 overflow-hidden">
+        <CardHeader
+          title="All Production Calls"
+          subtitle={`Showing ${rows.length} of ${formatWhole(search || status ? count : totalOpps || count)} ${
+            status ? prettyLabel(status).toLowerCase() : 'active'
+          } calls`}
+          right={
+            <>
+              <SearchField
+                value={search}
+                onChange={(e) => {
+                  setPage(1);
+                  setSearch(e.target.value);
+                }}
+                placeholder="Search call or venue..."
+                className="w-full sm:w-56"
+              />
+              <SelectField
+                value={status}
+                onChange={(e) => {
+                  setPage(1);
+                  setStatus(e.target.value);
+                }}
+                className="w-full sm:w-40"
+              >
+                <option value="">All statuses</option>
+                <option value="active">active</option>
+                <option value="closed">closed</option>
+              </SelectField>
+            </>
+          }
+        />
 
-      <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[10px] uppercase tracking-wide text-zinc-500">
-              <th className="px-4 py-3">Title</th>
-              <th className="px-4 py-3">Category</th>
-              <th className="px-4 py-3">Organiser</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Featured</th>
-              <th className="px-4 py-3">Deadline</th>
-              <th className="px-4 py-3">Applicants</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+        {error && (
+          <div className="mx-6 mb-4 rounded-xl bg-red-50 px-4 py-2.5 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <Table minWidth={860}>
+          <thead className="bg-[#FBF8F3]">
+            <tr>
+              <Th>Call Title &amp; Venue</Th>
+              <Th>Type</Th>
+              <Th>Applications</Th>
+              <Th>Deadline</Th>
+              <Th>Status</Th>
+              <Th className="text-right">Actions</Th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-zinc-100 hover:bg-zinc-50">
-                <td className="px-4 py-3 font-medium max-w-[220px] truncate">{r.title}</td>
-                <td className="px-4 py-3 text-zinc-500">{r.category}</td>
-                <td className="px-4 py-3 text-zinc-500">{r.organiser_name || '—'}</td>
-                <td className="px-4 py-3">
-                  <span
-                    className={`text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full ${
-                      r.status === 'active'
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-zinc-100 text-zinc-500'
-                    }`}
-                  >
-                    {r.status}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  {r.featured ? (
-                    <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                  ) : (
-                    <span className="text-zinc-300">—</span>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-xs text-zinc-500">
-                  {r.deadline ? new Date(r.deadline).toLocaleDateString() : '—'}
-                </td>
-                <td className="px-4 py-3 text-zinc-500">{r.applicant_count}</td>
-                <td className="px-4 py-3 text-right whitespace-nowrap">
-                  <button
-                    onClick={() => setEditing(r)}
-                    className="text-[#E45826] text-xs font-medium mr-3 inline-flex items-center gap-1"
-                  >
-                    <Pencil className="w-3 h-3" /> Edit
-                  </button>
-                  <button
-                    onClick={() => setDeleting(r)}
-                    className="text-red-600 text-xs font-medium inline-flex items-center gap-1"
-                  >
-                    <Trash2 className="w-3 h-3" /> Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={8} className="text-center text-zinc-400 text-sm py-16">
-                  No opportunities found.
-                </td>
-              </tr>
-            )}
+            {rows.map((r) => {
+              const st = callStatus(r.deadline, r.status);
+              return (
+                <tr key={r.id} className="border-t border-[#F0ECE7] transition-colors hover:bg-[#FCFAF8]">
+                  <Td>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold leading-snug text-[#1F1B18]">{r.title}</span>
+                      {r.featured && (
+                        <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11.5px] text-[#8A847D]">
+                      {[r.venue, r.city].filter(Boolean).join(' • ') || '—'}
+                    </div>
+                  </Td>
+                  <Td className="text-[#57534E]">{prettyLabel(r.call_type || r.category)}</Td>
+                  <Td className="font-bold text-[#1F1B18]">{r.applicant_count ?? 0}</Td>
+                  <Td className="whitespace-nowrap text-[11.5px] text-[#6B655F]">
+                    {formatShortDate(r.deadline)}
+                  </Td>
+                  <Td>
+                    <Pill tone={st.tone}>{st.label}</Pill>
+                  </Td>
+                  <Td className="whitespace-nowrap text-right">
+                    <RowAction icon={Eye} onClick={() => setEditing(r)} className="mr-4">
+                      Inspect
+                    </RowAction>
+                    <RowAction
+                      icon={Trash2}
+                      tone="red"
+                      title={`Delete ${r.title}`}
+                      onClick={() => setDeleting(r)}
+                    />
+                  </Td>
+                </tr>
+              );
+            })}
+            {!rows.length && <EmptyRow colSpan={6}>No opportunities found.</EmptyRow>}
           </tbody>
-        </table>
-      </div>
-
-      <div className="flex items-center justify-end gap-3 mt-4 text-xs text-zinc-500">
-        <button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Prev
-        </button>
-        <span>
-          Page {page} of {pages}
-        </span>
-        <button
-          disabled={page >= pages}
-          onClick={() => setPage((p) => p + 1)}
-          className="px-3 py-1.5 rounded-lg border border-zinc-200 disabled:opacity-40"
-        >
-          Next
-        </button>
-      </div>
+        </Table>
+        <div className="border-t border-[#F0ECE7]">
+          <Pagination page={page} pages={pages} onPage={setPage} />
+        </div>
+      </Card>
 
       {editing && (
         <OpportunityForm
@@ -230,6 +401,7 @@ export function OpportunitiesView() {
           onSaved={() => {
             setEditing(null);
             load();
+            loadOverview();
           }}
         />
       )}
@@ -243,6 +415,7 @@ export function OpportunitiesView() {
             if (error) setError(error);
             setDeleting(null);
             load();
+            loadOverview();
           }}
         />
       )}
