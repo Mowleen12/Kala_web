@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { gatewayList, gatewayGet, gatewayCreate, gatewayUpdate, gatewayDelete } from '../lib/adminGateway';
+import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import { ConfirmDelete, Field } from './ProfilesView';
 import {
   Card,
@@ -93,12 +94,16 @@ interface OrganiserOption {
   display_name: string | null;
 }
 
-export function OpportunitiesView() {
+export function OpportunitiesView({
+  state,
+  update,
+}: {
+  state: AdminListState;
+  update: AdminListUpdate;
+}) {
   const [rows, setRows] = useState<OpportunityRow[]>([]);
   const [count, setCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const { q: search, filter: status, page } = state;
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<OpportunityRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<OpportunityRow | null>(null);
@@ -308,8 +313,7 @@ export function OpportunitiesView() {
               <SearchField
                 value={search}
                 onChange={(e) => {
-                  setPage(1);
-                  setSearch(e.target.value);
+                  update({ q: e.target.value });
                 }}
                 placeholder="Search call or venue..."
                 className="w-full sm:w-56"
@@ -317,8 +321,7 @@ export function OpportunitiesView() {
               <SelectField
                 value={status}
                 onChange={(e) => {
-                  setPage(1);
-                  setStatus(e.target.value);
+                  update({ filter: e.target.value });
                 }}
                 className="w-full sm:w-40"
               >
@@ -389,7 +392,7 @@ export function OpportunitiesView() {
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">
-          <Pagination page={page} pages={pages} onPage={setPage} />
+          <Pagination page={page} pages={pages} onPage={(p) => update({ page: p })} />
         </div>
       </Card>
 

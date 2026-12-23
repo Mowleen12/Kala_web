@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { gatewayList } from '../lib/adminGateway';
+import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import {
   BarChart,
   Card,
@@ -94,12 +95,16 @@ function categoryMeta(entity: string, action: string): { label: string; tone: To
   return { label: 'Application Edit', tone: 'neutral' };
 }
 
-export function AuditLogView() {
+export function AuditLogView({
+  state,
+  update,
+}: {
+  state: AdminListState;
+  update: AdminListUpdate;
+}) {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [count, setCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
+  const { q: search, filter: category, page } = state;
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [allAudit, setAllAudit] = useState<AuditRow[]>([]);
@@ -263,8 +268,7 @@ export function AuditLogView() {
               <SearchField
                 value={search}
                 onChange={(e) => {
-                  setPage(1);
-                  setSearch(e.target.value);
+                  update({ q: e.target.value });
                 }}
                 placeholder="Search event or ID..."
                 className="w-full sm:w-56"
@@ -272,8 +276,7 @@ export function AuditLogView() {
               <SelectField
                 value={category}
                 onChange={(e) => {
-                  setPage(1);
-                  setCategory(e.target.value);
+                  update({ filter: e.target.value });
                 }}
                 className="w-full sm:w-40"
               >
@@ -371,7 +374,7 @@ export function AuditLogView() {
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">
-          <Pagination page={page} pages={pages} onPage={setPage} />
+          <Pagination page={page} pages={pages} onPage={(p) => update({ page: p })} />
         </div>
       </Card>
     </div>

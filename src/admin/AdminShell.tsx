@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Users, Megaphone, FileText, History, LogOut, ArrowLeft } from 'lucide-react';
 import { KalaLogo } from '../components/KalaLogo';
 import { canSession, type AdminRole, type AdminSession, type GatewayEntity } from '../lib/adminGateway';
+import type { AdminTab } from '../lib/adminUrl';
 
-export type AdminTab = 'profiles' | 'opportunities' | 'applications' | 'audit';
+export type { AdminTab };
 
 const TABS: { id: AdminTab; label: string; icon: React.ElementType; entity: GatewayEntity }[] = [
   { id: 'profiles', label: 'Profiles & Overview', icon: Users, entity: 'profiles' },
@@ -21,16 +22,19 @@ const ROLE_LABEL: Record<AdminRole, string> = {
 export function AdminShell({
   email,
   session,
+  tab,
+  onTabChange,
   onSignOut,
   renderView,
 }: {
   email: string;
   session: AdminSession;
+  tab: AdminTab;
+  onTabChange: (tab: AdminTab) => void;
   onSignOut: () => void;
   renderView: (tab: AdminTab) => React.ReactNode;
 }) {
   const tabs = TABS.filter((t) => canSession(session, t.entity, 'list'));
-  const [tab, setTab] = useState<AdminTab>(tabs[0]?.id ?? 'profiles');
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#1F1B18] md:flex">
       <aside className="flex w-full shrink-0 flex-col border-b border-[#ECE6DE] bg-[#FBFAF8] md:sticky md:top-0 md:h-screen md:w-[260px] md:border-b-0 md:border-r">
@@ -59,7 +63,7 @@ export function AdminShell({
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
+                onClick={() => onTabChange(id)}
                 aria-current={active ? 'page' : undefined}
                 className={`inline-flex shrink-0 items-center gap-2.5 rounded-[13px] px-3.5 py-2.5 text-left text-[13px] transition-colors md:w-full md:text-[13.5px] ${
                   active

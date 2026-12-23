@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { adminSupabase, isAdminSupabaseConfigured, adminSignOut } from '../lib/adminSupabase';
-import { gatewaySession, type AdminSession } from '../lib/adminGateway';
+import { gatewaySession, canSession, type AdminSession, type GatewayEntity } from '../lib/adminGateway';
 import { AdminSignIn } from './AdminSignIn';
-import { AdminShell, type AdminTab } from './AdminShell';
+import { AdminShell } from './AdminShell';
+import { useAdminUrlState } from './useAdminUrlState';
+import type { AdminListState, AdminListUpdate, AdminTab } from '../lib/adminUrl';
 import { ProfilesView } from './ProfilesView';
 import { OpportunitiesView } from './OpportunitiesView';
 import { ApplicationsView } from './ApplicationsView';
@@ -96,24 +98,67 @@ export function AdminApp() {
     );
   }
   return (
-    <AdminShell
+    <SignedInAdmin
       email={session.user.email ?? ''}
       session={sessionInfo}
       onSignOut={() => {
         adminSignOut();
       }}
-      renderView={(tab: AdminTab) => {
-        switch (tab) {
-          case 'profiles':
-            return <ProfilesView />;
-          case 'opportunities':
-            return <OpportunitiesView />;
-          case 'applications':
-            return <ApplicationsView />;
-          case 'audit':
-            return <AuditLogView />;
-        }
-      }}
+    />
+  );
+}
+
+const TAB_ENTITY: Record<AdminTab, GatewayEntity> = {
+  profiles: 'profiles',
+  opportunities: 'opportunities',
+  applications: 'applications',
+  audit: 'audit_log',
+};
+
+function SignedInAdmin({
+  email,
+  session,
+  onSignOut,
+}: {
+  email: string;
+  session: AdminSession;
+  onSignOut: () => void;
+}) {
+  const [rawState, update] = useAdminUrlState();
+  const allowed = (Object.keys(TAB_ENTITY) as AdminTab[]).filter((tab) =>
+    canSession(session, TAB_ENTITY[tab], 'list')
+  );
+  if (!allowed.length) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex items-center justify-center px-6 text-center text-sm text-[#57534E]">
+        Your role has no admin views available.
+      </div>
+    );
+  }
+  const tab = allowed.includes(rawState.tab) ? rawState.tab : allowed[0];
+  const state: AdminListState = { ...rawState, tab };
+
+  const renderView = (forcedTab: AdminTab) => {
+    switch (forcedTab) {
+      case 'profiles':
+        return <ProfilesView state={state} update={update} />;
+      case 'opportunities':
+        return <OpportunitiesView state={state} update={update} />;
+      case 'applications':
+        return <ApplicationsView state={state} update={update} />;
+      case 'audit':
+        return <AuditLogView state={state} update={update} />;
+    }
+  };
+
+  return (
+    <AdminShell
+      email={email}
+      session={session}
+      tab={tab}
+      onTabChange={(nextTab) => update({ tab: nextTab, q: '', filter: '', page: 1 })}
+      onSignOut={onSignOut}
+      renderView={renderView}
     />
   );
 }

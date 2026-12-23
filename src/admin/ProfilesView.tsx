@@ -16,6 +16,7 @@ import {
   gatewayUpdate,
   gatewayDelete,
 } from '../lib/adminGateway';
+import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
 import {
   Avatar,
   BarChart,
@@ -129,12 +130,16 @@ function lastSixMonths() {
   });
 }
 
-export function ProfilesView() {
+export function ProfilesView({
+  state,
+  update,
+}: {
+  state: AdminListState;
+  update: AdminListUpdate;
+}) {
   const [rows, setRows] = useState<ProfileRow[]>([]);
   const [count, setCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
-  const [role, setRole] = useState('');
+  const { q: search, filter: role, page } = state;
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProfileRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<ProfileRow | null>(null);
@@ -479,8 +484,7 @@ export function ProfilesView() {
               <SearchField
                 value={search}
                 onChange={(e) => {
-                  setPage(1);
-                  setSearch(e.target.value);
+                  update({ q: e.target.value });
                 }}
                 placeholder="Search name or role..."
                 className="w-full sm:w-56"
@@ -488,8 +492,7 @@ export function ProfilesView() {
               <SelectField
                 value={role}
                 onChange={(e) => {
-                  setPage(1);
-                  setRole(e.target.value);
+                  update({ filter: e.target.value });
                 }}
                 className="w-full sm:w-36"
               >
@@ -551,7 +554,7 @@ export function ProfilesView() {
           </tbody>
         </Table>
         <div className="border-t border-[#F0ECE7]">
-          <Pagination page={page} pages={pages} onPage={setPage} />
+          <Pagination page={page} pages={pages} onPage={(p) => update({ page: p })} />
         </div>
       </Card>
 
