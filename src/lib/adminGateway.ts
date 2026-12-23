@@ -1,7 +1,22 @@
 import { adminSupabase } from './adminSupabase';
 
-export type GatewayEntity = 'profiles' | 'opportunities' | 'applications' | 'audit_log';
+export type GatewayEntity =
+  | 'profiles'
+  | 'opportunities'
+  | 'applications'
+  | 'audit_log'
+  | 'jury_submissions'
+  | 'review_notes'
+  | 'session';
 export type GatewayAction = 'list' | 'get' | 'create' | 'update' | 'delete';
+export type AdminRole = 'admin' | 'reviewer' | 'auditor';
+
+export interface AdminSession {
+  admin_id: string;
+  email: string | null;
+  role: AdminRole;
+  permissions: Partial<Record<GatewayEntity, GatewayAction[]>>;
+}
 
 export interface ListOptions {
   search?: string;
@@ -33,6 +48,27 @@ export function gatewayErrorFrom(payload: unknown, fallback?: string | null): st
   return fallback || 'Something went wrong.';
 }
 
+export async function extractHttpError(err: unknown): Promise<string> {
+  const e = err as { message?: string; context?: { json?: () => Promise<unknown> } };
+  const fallback = e?.message || 'Something went wrong.';
+  if (typeof e?.context?.json === 'function') {
+    try {
+      return gatewayErrorFrom(await e.context.json(), fallback);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+export function canSession(
+  session: AdminSession | null,
+  entity: GatewayEntity,
+  action: GatewayAction
+): boolean {
+  return session?.permissions?.[entity]?.includes(action) ?? false;
+}
+
 async function invoke(
   entity: GatewayEntity,
   action: GatewayAction,
@@ -42,11 +78,19 @@ async function invoke(
   const { data, error } = await adminSupabase.functions.invoke('portal-gateway', {
     body: buildInvokeBody(entity, action, opts),
   });
-  if (error) return { data: null, error: gatewayErrorFrom(null, error.message) };
+  if (error) return { data: null, error: await extractHttpError(error) };
   if (data && typeof data === 'object' && typeof (data as { error?: string }).error === 'string') {
     return { data: null, error: (data as { error: string }).error };
   }
   return { data: data as Record<string, unknown>, error: null };
+}
+
+export async function gatewaySession(): Promise<{
+  session: AdminSession | null;
+  error: string | null;
+}> {
+  const { data, error } = await invoke('session', 'get');
+  return { session: (data?.row as AdminSession) ?? null, error };
 }
 
 export async function gatewayList<T = Record<string, unknown>>(

@@ -8,7 +8,13 @@ import {
   permissionsFor,
   restrictPayloadForRole,
 } from '../../supabase/functions/portal-gateway/core';
-import { buildInvokeBody, gatewayErrorFrom } from './adminGateway';
+import {
+  buildInvokeBody,
+  gatewayErrorFrom,
+  extractHttpError,
+  canSession,
+  type AdminSession,
+} from './adminGateway';
 
 test('parse accepts a valid list request', () => {
   const r = parseGatewayRequest({ entity: 'profiles', action: 'list', search: 'ada', page: 2 });
@@ -152,4 +158,30 @@ test('session get needs no id; review note create validates body', () => {
     payload: { application_id: 'app-1', body: '   ' },
   });
   assert.equal(bad.ok, false);
+});
+
+test('extractHttpError reads JSON error from a functions error context', async () => {
+  const err = {
+    message: 'Edge Function returned a non-2xx status code',
+    context: { json: async () => ({ error: 'Your account has no admin role.' }) },
+  };
+  assert.equal(await extractHttpError(err), 'Your account has no admin role.');
+});
+
+test('extractHttpError falls back when context has no JSON', async () => {
+  assert.equal(await extractHttpError({ message: 'network down' }), 'network down');
+});
+
+test('canSession checks the gateway permission map', () => {
+  const base = { admin_id: 'a', email: null, role: 'reviewer' as const, permissions: {} };
+  const reviewer: AdminSession = {
+    ...base,
+    permissions: { applications: ['list', 'get', 'update'] },
+  };
+  assert.equal(canSession(reviewer, 'applications', 'update'), true);
+  assert.equal(
+    canSession({ ...base, permissions: { applications: ['list'] } }, 'applications', 'update'),
+    false
+  );
+  assert.equal(canSession(null, 'applications', 'list'), false);
 });

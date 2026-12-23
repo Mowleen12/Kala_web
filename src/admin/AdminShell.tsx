@@ -1,26 +1,36 @@
 import React, { useState } from 'react';
 import { Users, Megaphone, FileText, History, LogOut, ArrowLeft } from 'lucide-react';
 import { KalaLogo } from '../components/KalaLogo';
+import { canSession, type AdminRole, type AdminSession, type GatewayEntity } from '../lib/adminGateway';
 
 export type AdminTab = 'profiles' | 'opportunities' | 'applications' | 'audit';
 
-const TABS: { id: AdminTab; label: string; icon: React.ElementType }[] = [
-  { id: 'profiles', label: 'Profiles & Overview', icon: Users },
-  { id: 'opportunities', label: 'Opportunities', icon: Megaphone },
-  { id: 'applications', label: 'Applications', icon: FileText },
-  { id: 'audit', label: 'Audit log', icon: History },
+const TABS: { id: AdminTab; label: string; icon: React.ElementType; entity: GatewayEntity }[] = [
+  { id: 'profiles', label: 'Profiles & Overview', icon: Users, entity: 'profiles' },
+  { id: 'opportunities', label: 'Opportunities', icon: Megaphone, entity: 'opportunities' },
+  { id: 'applications', label: 'Applications', icon: FileText, entity: 'applications' },
+  { id: 'audit', label: 'Audit log', icon: History, entity: 'audit_log' },
 ];
+
+const ROLE_LABEL: Record<AdminRole, string> = {
+  admin: 'Network Admin',
+  reviewer: 'Jury Reviewer',
+  auditor: 'Audit Viewer',
+};
 
 export function AdminShell({
   email,
+  session,
   onSignOut,
   renderView,
 }: {
   email: string;
+  session: AdminSession;
   onSignOut: () => void;
   renderView: (tab: AdminTab) => React.ReactNode;
 }) {
-  const [tab, setTab] = useState<AdminTab>('profiles');
+  const tabs = TABS.filter((t) => canSession(session, t.entity, 'list'));
+  const [tab, setTab] = useState<AdminTab>(tabs[0]?.id ?? 'profiles');
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#1F1B18] md:flex">
       <aside className="flex w-full shrink-0 flex-col border-b border-[#ECE6DE] bg-[#FBFAF8] md:sticky md:top-0 md:h-screen md:w-[260px] md:border-b-0 md:border-r">
@@ -43,7 +53,7 @@ export function AdminShell({
         </div>
 
         <nav className="flex gap-1.5 overflow-x-auto px-4 pb-4 md:flex-1 md:flex-col md:overflow-visible md:px-4 md:pb-0">
-          {TABS.map(({ id, label, icon: Icon }) => {
+          {tabs.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
               <button
@@ -72,7 +82,7 @@ export function AdminShell({
               </span>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[12.5px] font-semibold text-[#2A2622]">
-                  Network Admin
+                  {ROLE_LABEL[session.role]}
                 </div>
                 <div className="truncate text-[10.5px] text-[#8A847D]">Role-scoped access</div>
               </div>
