@@ -4,6 +4,9 @@ import {
   parseGatewayRequest,
   isActionAllowed,
   ENTITY_COLUMNS,
+  can,
+  permissionsFor,
+  restrictPayloadForRole,
 } from '../../supabase/functions/portal-gateway/core';
 import { buildInvokeBody, gatewayErrorFrom } from './adminGateway';
 
@@ -90,4 +93,63 @@ test('gatewayErrorFrom prefers the gateway error field', () => {
   assert.equal(gatewayErrorFrom({ error: 'Not found.' }), 'Not found.');
   assert.equal(gatewayErrorFrom(null, 'network down'), 'network down');
   assert.equal(gatewayErrorFrom(null, null), 'Something went wrong.');
+});
+
+test('admin entities are action-restricted', () => {
+  assert.equal(isActionAllowed('jury_submissions', 'list'), true);
+  assert.equal(isActionAllowed('jury_submissions', 'update'), false);
+  assert.equal(isActionAllowed('review_notes', 'create'), true);
+  assert.equal(isActionAllowed('review_notes', 'update'), false);
+  assert.equal(isActionAllowed('session', 'get'), true);
+  assert.equal(isActionAllowed('session', 'list'), false);
+});
+
+test('role matrix enforces least privilege', () => {
+  assert.equal(can('admin', 'profiles', 'delete'), true);
+  assert.equal(can('reviewer', 'applications', 'update'), true);
+  assert.equal(can('reviewer', 'applications', 'delete'), false);
+  assert.equal(can('reviewer', 'opportunities', 'update'), false);
+  assert.equal(can('reviewer', 'audit_log', 'list'), false);
+  assert.equal(can('auditor', 'applications', 'list'), true);
+  assert.equal(can('auditor', 'applications', 'update'), false);
+  assert.equal(can('auditor', 'audit_log', 'list'), true);
+  assert.equal(permissionsFor('reviewer').audit_log, undefined);
+});
+
+test('reviewer payloads are restricted to status and rating', () => {
+  assert.deepEqual(
+    restrictPayloadForRole('reviewer', 'applications', {
+      status: 'shortlisted',
+      portfolio_url: 'https://evil.example',
+      rating: 4,
+    }),
+    { status: 'shortlisted', rating: 4 }
+  );
+  assert.deepEqual(
+    restrictPayloadForRole('admin', 'applications', { status: 'selected' }),
+    { status: 'selected' }
+  );
+});
+
+test('session get needs no id; review note create validates body', () => {
+  const s = parseGatewayRequest({ entity: 'session', action: 'get' });
+  assert.equal(s.ok, true);
+  const good = parseGatewayRequest({
+    entity: 'review_notes',
+    action: 'create',
+    payload: { application_id: 'app-1', body: '  Strong stage presence  ' },
+  });
+  assert.equal(good.ok, true);
+  if (good.ok) {
+    assert.deepEqual(good.request.payload, {
+      application_id: 'app-1',
+      body: 'Strong stage presence',
+    });
+  }
+  const bad = parseGatewayRequest({
+    entity: 'review_notes',
+    action: 'create',
+    payload: { application_id: 'app-1', body: '   ' },
+  });
+  assert.equal(bad.ok, false);
 });

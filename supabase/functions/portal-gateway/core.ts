@@ -1,8 +1,16 @@
 // Shared contract between the browser admin client and the Edge handler.
 // Imported by index.ts (Deno) and by node:test — keep it Deno-free.
 
-export type Entity = 'profiles' | 'opportunities' | 'applications' | 'audit_log';
+export type Entity =
+  | 'profiles'
+  | 'opportunities'
+  | 'applications'
+  | 'audit_log'
+  | 'jury_submissions'
+  | 'review_notes'
+  | 'session';
 export type Action = 'list' | 'get' | 'create' | 'update' | 'delete';
+export type AdminRole = 'admin' | 'reviewer' | 'auditor';
 
 export interface GatewayRequest {
   entity: Entity;
@@ -67,14 +75,92 @@ export const ENTITY_COLUMNS: Record<Entity, EntityColumns> = {
     searchable: ['admin_email', 'entity_id'],
     filterable: ['entity', 'action'],
   },
+  jury_submissions: {
+    readable: ['submission_id', 'opportunity_id', 'judge_id', 'submission', 'updated_at'],
+    writable: [],
+    searchable: [],
+    filterable: ['opportunity_id'],
+  },
+  review_notes: {
+    readable: ['id', 'application_id', 'author_id', 'author_email', 'body', 'created_at'],
+    writable: ['body'],
+    searchable: [],
+    filterable: ['application_id'],
+  },
+  session: { readable: [], writable: [], searchable: [], filterable: [] },
 };
 
-const ENTITIES = new Set<Entity>(['profiles', 'opportunities', 'applications', 'audit_log']);
+const PORTAL_READ: Action[] = ['list', 'get'];
+
+export const ROLE_PERMISSIONS: Record<AdminRole, Partial<Record<Entity, Action[]>>> = {
+  admin: {
+    profiles: ['list', 'get', 'create', 'update', 'delete'],
+    opportunities: ['list', 'get', 'create', 'update', 'delete'],
+    applications: ['list', 'get', 'create', 'update', 'delete'],
+    audit_log: ['list'],
+    jury_submissions: ['list'],
+    review_notes: ['list', 'create', 'delete'],
+    session: ['get'],
+  },
+  reviewer: {
+    profiles: PORTAL_READ,
+    opportunities: PORTAL_READ,
+    applications: ['list', 'get', 'update'],
+    jury_submissions: ['list'],
+    review_notes: ['list', 'create'],
+    session: ['get'],
+  },
+  auditor: {
+    profiles: PORTAL_READ,
+    opportunities: PORTAL_READ,
+    applications: PORTAL_READ,
+    audit_log: ['list'],
+    jury_submissions: ['list'],
+    review_notes: ['list'],
+    session: ['get'],
+  },
+};
+
+export function can(role: AdminRole, entity: Entity, action: Action): boolean {
+  return ROLE_PERMISSIONS[role]?.[entity]?.includes(action) ?? false;
+}
+
+export function permissionsFor(role: AdminRole): Partial<Record<Entity, Action[]>> {
+  return ROLE_PERMISSIONS[role] ?? {};
+}
+
+export function restrictPayloadForRole(
+  role: AdminRole,
+  entity: Entity,
+  payload: Record<string, unknown>
+): Record<string, unknown> {
+  if (role === 'admin' || entity !== 'applications') return payload;
+  const out: Record<string, unknown> = {};
+  for (const k of ['status', 'rating'] as const) {
+    if (k in payload) out[k] = payload[k];
+  }
+  return out;
+}
+
+const ENTITIES = new Set<Entity>([
+  'profiles',
+  'opportunities',
+  'applications',
+  'audit_log',
+  'jury_submissions',
+  'review_notes',
+  'session',
+]);
 const ACTIONS = new Set<Action>(['list', 'get', 'create', 'update', 'delete']);
 
 export function isActionAllowed(entity: Entity, action: Action): boolean {
   if (!ACTIONS.has(action)) return false;
   if (entity === 'audit_log') return action === 'list';
+  if (entity === 'jury_submissions') return action === 'list';
+  if (entity === 'session') return action === 'get';
+  if (entity === 'review_notes') {
+    return action === 'list' || action === 'create' || action === 'delete';
+  }
   return true;
 }
 
@@ -90,6 +176,9 @@ export function parseGatewayRequest(
   if (!ENTITIES.has(entity)) return { ok: false, error: 'Unknown entity.' };
   if (!isActionAllowed(entity, action)) {
     return { ok: false, error: `Action not allowed for ${entity}.` };
+  }
+  if (entity === 'session' && action === 'get') {
+    return { ok: true, request: { entity, action } };
   }
   if ((action === 'get' || action === 'update' || action === 'delete') && typeof b.id !== 'string') {
     return { ok: false, error: 'id is required for this action.' };
@@ -121,6 +210,20 @@ export function parseGatewayRequest(
       }
     }
     if (Object.keys(filters).length) request.filters = filters;
+  }
+
+  if (entity === 'review_notes' && action === 'create') {
+    const raw = b.payload as Record<string, unknown>;
+    const applicationId = typeof raw.application_id === 'string' ? raw.application_id.trim() : '';
+    const noteBody = typeof raw.body === 'string' ? raw.body.trim() : '';
+    if (!applicationId || !noteBody || noteBody.length > 2000) {
+      return {
+        ok: false,
+        error: 'application_id and a body of 1–2000 characters are required.',
+      };
+    }
+    request.payload = { application_id: applicationId, body: noteBody };
+    return { ok: true, request };
   }
 
   if (action === 'create' || action === 'update') {
