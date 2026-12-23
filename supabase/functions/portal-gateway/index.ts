@@ -2,7 +2,15 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 // supabase-js does not re-export jwtDecode (auth-js dropped it) — named-import
 // failure here links the module graph wrong and the function never boots.
 import { jwtDecode } from 'npm:jwt-decode@4';
-import { parseGatewayRequest, ENTITY_COLUMNS, type GatewayRequest } from './core.ts';
+import {
+  parseGatewayRequest,
+  ENTITY_COLUMNS,
+  can,
+  permissionsFor,
+  restrictPayloadForRole,
+  type GatewayRequest,
+  type AdminRole,
+} from './core.ts';
 
 const portalUrl = Deno.env.get('PORTAL_SUPABASE_URL') ?? '';
 const portalServiceKey = Deno.env.get('PORTAL_SERVICE_ROLE_KEY') ?? '';
@@ -32,18 +40,33 @@ Deno.serve(async (req) => {
     return json({ error: 'Gateway secrets are not configured.' }, 500);
   }
 
-  // verify_jwt (platform) already proved this is an admin-project session;
-  // decode the same token only for audit identity.
+  // verify_jwt (platform) already proved this is an admin-project session.
+  // Decode it for the audit identity, then require an explicit role row.
   let adminId = 'unknown';
-  let adminEmail: string | undefined;
+  let decodedEmail: string | undefined;
   try {
     const auth = req.headers.get('Authorization') ?? '';
     const claims = jwtDecode(auth.replace(/^Bearer\s+/i, ''));
     adminId = (claims as Record<string, unknown>).sub as string ?? 'unknown';
-    adminEmail = (claims as Record<string, unknown>).email as string | undefined;
+    decodedEmail = (claims as Record<string, unknown>).email as string | undefined;
   } catch {
     return json({ error: 'Invalid session.' }, 401);
   }
+
+  const portal = createClient(portalUrl, portalServiceKey, { auth: { persistSession: false } });
+  const admin = createClient(adminUrl, adminServiceKey, { auth: { persistSession: false } });
+
+  const { data: member, error: memberError } = await admin
+    .from('admin_members')
+    .select('role, email')
+    .eq('user_id', adminId)
+    .maybeSingle();
+  if (memberError) return json({ error: 'Admin role lookup failed.' }, 500);
+  if (!member) {
+    return json({ error: 'Your account has no admin role. Ask an owner to add you.' }, 403);
+  }
+  const role = member.role as AdminRole;
+  const adminEmail: string | null = decodedEmail ?? (member.email as string | null) ?? null;
 
   let parsed;
   try {
@@ -54,11 +77,23 @@ Deno.serve(async (req) => {
   if (!parsed.ok) return json({ error: parsed.error });
   const request = parsed.request;
 
-  const portal = createClient(portalUrl, portalServiceKey, { auth: { persistSession: false } });
-  const admin = createClient(adminUrl, adminServiceKey, { auth: { persistSession: false } });
+  if (request.entity === 'session' && request.action === 'get') {
+    return json({
+      row: { admin_id: adminId, email: adminEmail, role, permissions: permissionsFor(role) },
+    });
+  }
+  if (!can(role, request.entity, request.action)) {
+    return json({ error: 'Your role cannot perform this action.' }, 403);
+  }
+  if (request.payload) {
+    request.payload = restrictPayloadForRole(role, request.entity, request.payload);
+    if (!Object.keys(request.payload).length) {
+      return json({ error: 'No permitted fields for your role.' }, 403);
+    }
+  }
 
   try {
-    const result = await handle(portal, admin, request);
+    const result = await handle(portal, admin, request, { id: adminId, email: adminEmail });
     if (result.error) return json({ error: result.error });
 
     if (request.action === 'create' || request.action === 'update' || request.action === 'delete') {
@@ -89,16 +124,24 @@ type HandlerResult = {
 async function handle(
   portal: ReturnType<typeof createClient>,
   admin: ReturnType<typeof createClient>,
-  req: GatewayRequest
+  req: GatewayRequest,
+  actor: { id: string; email: string | null }
 ): Promise<HandlerResult> {
   const cols = ENTITY_COLUMNS[req.entity];
-  // audit rows live in the ADMIN project; everything else in the portal project.
-  const db = req.entity === 'audit_log' ? admin : portal;
-  const table = req.entity === 'audit_log' ? 'admin_audit_log' : req.entity;
+  // audit rows and review notes live in the ADMIN project; portal reads and
+  // writes use the portal project.
+  const isAudit = req.entity === 'audit_log';
+  const isNotes = req.entity === 'review_notes';
+  const isJury = req.entity === 'jury_submissions';
+  const db = isAudit || isNotes ? admin : portal;
+  const table = isAudit ? 'admin_audit_log'
+    : isNotes ? 'admin_review_notes'
+    : isJury ? 'judge_event_submissions'
+    : req.entity;
 
   if (req.action === 'list') {
-    // profiles has no created_at — order by updated_at there.
-    const orderCol = req.entity === 'profiles' ? 'updated_at' : 'created_at';
+    // profiles and jury submissions have no created_at — order by updated_at there.
+    const orderCol = req.entity === 'profiles' || isJury ? 'updated_at' : 'created_at';
     const pageSize = req.pageSize ?? 25;
     const from = ((req.page ?? 1) - 1) * pageSize;
     let q = db
@@ -154,6 +197,20 @@ async function handle(
   }
 
   // ---- create ----
+  if (req.entity === 'review_notes') {
+    const { data, error } = await admin
+      .from('admin_review_notes')
+      .insert({
+        application_id: String(req.payload!.application_id),
+        body: String(req.payload!.body),
+        author_id: actor.id,
+        author_email: actor.email,
+      })
+      .select(ENTITY_COLUMNS.review_notes.readable.join(','));
+    if (error) return { error: error.message };
+    return { row: data?.[0] ?? null };
+  }
+
   if (req.entity === 'profiles') {
     const p = req.payload!;
     const { data, error } = await portal.auth.admin.createUser({
