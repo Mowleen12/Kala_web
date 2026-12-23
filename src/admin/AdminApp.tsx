@@ -145,7 +145,7 @@ function SignedInAdmin({
       case 'opportunities':
         return <OpportunitiesView state={state} update={update} />;
       case 'applications':
-        return <ApplicationsView state={state} update={update} />;
+        return <ApplicationsView state={state} update={update} session={session} />;
       case 'audit':
         return <AuditLogView state={state} update={update} />;
     }

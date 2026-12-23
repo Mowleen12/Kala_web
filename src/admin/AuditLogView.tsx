@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   History,
+  MessageSquare,
   QrCode,
   ShieldCheck,
   UserCheck,
@@ -52,12 +53,14 @@ const ENTITY_LABEL: Record<string, string> = {
   profiles: 'profile',
   opportunities: 'production call',
   applications: 'application',
+  review_notes: 'review note',
 };
 
 const ENTITY_ICON: Record<string, LucideIcon> = {
   profiles: UserCheck,
   opportunities: QrCode,
   applications: FileText,
+  review_notes: MessageSquare,
 };
 
 function portalFor(entity: string): string {
@@ -67,6 +70,9 @@ function portalFor(entity: string): string {
 }
 
 function eventTitle(entity: string, action: string): string {
+  if (entity === 'review_notes') {
+    return action === 'delete' ? 'Deleted review note' : 'Added review note';
+  }
   if (entity === 'opportunities') {
     if (action === 'create') return 'Published production call';
     if (action === 'delete') return 'Deleted production call';
@@ -80,6 +86,11 @@ function eventTitle(entity: string, action: string): string {
 }
 
 function categoryMeta(entity: string, action: string): { label: string; tone: Tone } {
+  if (entity === 'review_notes') {
+    return action === 'delete'
+      ? { label: 'Note Delete', tone: 'red' }
+      : { label: 'Review Note', tone: 'orange' };
+  }
   if (entity === 'profiles') {
     if (action === 'create') return { label: 'Verification', tone: 'green' };
     if (action === 'delete') return { label: 'Profile Delete', tone: 'red' };

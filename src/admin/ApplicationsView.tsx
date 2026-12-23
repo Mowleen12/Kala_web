@@ -4,13 +4,23 @@ import {
   Download,
   Eye,
   FileText,
+  Pencil,
   Plus,
   QrCode,
   Star,
   Trash2,
 } from 'lucide-react';
-import { gatewayList, gatewayGet, gatewayCreate, gatewayUpdate, gatewayDelete } from '../lib/adminGateway';
+import {
+  canSession,
+  gatewayList,
+  gatewayGet,
+  gatewayCreate,
+  gatewayUpdate,
+  gatewayDelete,
+  type AdminSession,
+} from '../lib/adminGateway';
 import type { AdminListState, AdminListUpdate } from '../lib/adminUrl';
+import { ReviewDrawer } from './ReviewDrawer';
 import { ConfirmDelete, Field } from './ProfilesView';
 import {
   Avatar,
@@ -96,16 +106,21 @@ function statusMeta(status: string) {
 export function ApplicationsView({
   state,
   update,
+  session,
 }: {
   state: AdminListState;
   update: AdminListUpdate;
+  session: AdminSession;
 }) {
   const [rows, setRows] = useState<ApplicationRow[]>([]);
   const [count, setCount] = useState(0);
   const { q: search, filter: status, page } = state;
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ApplicationRow | 'new' | null>(null);
+  const [reviewing, setReviewing] = useState<ApplicationRow | null>(null);
   const [deleting, setDeleting] = useState<ApplicationRow | null>(null);
+  const canUpdate = canSession(session, 'applications', 'update');
+  const canDelete = canSession(session, 'applications', 'delete');
   const [opportunities, setOpportunities] = useState<OpportunityOption[]>([]);
   const [allApps, setAllApps] = useState<ApplicationLite[]>([]);
   const [appTotal, setAppTotal] = useState(0);
@@ -413,15 +428,22 @@ export function ApplicationsView({
                     {formatShortDate(r.created_at)}
                   </Td>
                   <Td className="whitespace-nowrap text-right">
-                    <RowAction icon={Eye} onClick={() => setEditing(r)} className="mr-4">
+                    <RowAction icon={Eye} onClick={() => setReviewing(r)} className="mr-4">
                       Dossier
                     </RowAction>
-                    <RowAction
-                      icon={Trash2}
-                      tone="red"
-                      title={`Delete application by ${r.applicant_name}`}
-                      onClick={() => setDeleting(r)}
-                    />
+                    {canUpdate && (
+                      <RowAction icon={Pencil} onClick={() => setEditing(r)} className="mr-4">
+                        Edit
+                      </RowAction>
+                    )}
+                    {canDelete && (
+                      <RowAction
+                        icon={Trash2}
+                        tone="red"
+                        title={`Delete application by ${r.applicant_name}`}
+                        onClick={() => setDeleting(r)}
+                      />
+                    )}
                   </Td>
                 </tr>
               );
@@ -441,6 +463,18 @@ export function ApplicationsView({
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
+            load();
+            loadOverview();
+          }}
+        />
+      )}
+      {reviewing && (
+        <ReviewDrawer
+          application={reviewing}
+          opportunityTitle={oppTitle(reviewing.opportunity_id)}
+          session={session}
+          onClose={() => setReviewing(null)}
+          onChanged={() => {
             load();
             loadOverview();
           }}
